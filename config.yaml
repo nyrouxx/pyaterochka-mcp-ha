@@ -1,0 +1,23 @@
+name: MCP Пятёрочки
+version: 0.1.0
+slug: pyaterochka_mcp
+description: Защищённый MCP-сервер Пятёрочки для Quasar Bridge
+url: https://github.com/shi-kirill/pyaterochka-mcp
+arch:
+  - amd64
+  - aarch64
+startup: services
+boot: auto
+init: false
+ingress: true
+ingress_port: 8099
+panel_icon: mdi:cart
+panel_title: Pyaterochka MCP
+ports:
+  8765/tcp: 8765
+ports_description:
+  8765/tcp: MCP по Streamable HTTP (требуется токен доступа)
+map:
+  - addon_config:rw
+options: {}
+schema: {}
