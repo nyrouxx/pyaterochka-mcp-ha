@@ -1,7 +1,7 @@
 name: MCP Пятёрочки
 version: 0.1.0
 slug: pyaterochka_mcp
-description: Защищённый MCP-сервер Пятёрочки для Quasar Bridge
+description: Обёртка над pyaterochka-mcp для Home Assistant и Quasar Bridge
 url: https://github.com/shi-kirill/pyaterochka-mcp
 arch:
   - amd64
