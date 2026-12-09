@@ -12,7 +12,7 @@ init: false
 ingress: true
 ingress_port: 8099
 panel_icon: mdi:cart
-panel_title: Pyaterochka MCP
+panel_title: MCP Пятёрочки
 ports:
   8765/tcp: 8765
 ports_description:
