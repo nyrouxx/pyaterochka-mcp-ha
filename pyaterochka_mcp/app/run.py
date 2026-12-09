@@ -116,7 +116,7 @@ async def lifespan(_: Starlette):
 
 from pyaterochka_mcp.server import mcp
 
-mcp_app = mcp.streamable_http_app(path="/mcp")
+mcp_app = mcp.streamable_http_app()
 app = Starlette(routes=[Mount("/", app=mcp_app)], lifespan=lifespan)
 
 
