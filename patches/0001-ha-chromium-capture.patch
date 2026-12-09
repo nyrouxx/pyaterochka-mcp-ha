@@ -1,0 +1,22 @@
+--- a/src/pyaterochka_mcp/capture.py
++++ b/src/pyaterochka_mcp/capture.py
+@@ -157,10 +157,16 @@
+ 
+     async with async_playwright() as playwright:
+         try:
++            chromium = os.environ.get("PYATEROCHKA_CHROMIUM_EXECUTABLE")
++            launch_options: dict[str, Any] = {
++                "user_data_dir": str(profile_dir),
++                "headless": False,
++                "args": ["--remote-debugging-port=9222", "--remote-allow-origins=*"],
++            }
++            if chromium:
++                launch_options["executable_path"] = chromium
+             context = await playwright.chromium.launch_persistent_context(
+-                user_data_dir=str(profile_dir),
+-                channel="chrome",
+-                headless=False,
++                **launch_options,
+             )
+         except Exception as exc:  # noqa: BLE001
+             raise RuntimeError(
