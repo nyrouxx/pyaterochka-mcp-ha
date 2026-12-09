@@ -75,7 +75,7 @@ def _has_credentials(config) -> bool:
 
 async def panel(_: Request):
     token = get_token()
-    summary = json.dumps(_safe_config_summary(), ensure_ascii=False, indent=2)
+    configured = bool(_safe_config_summary()["configured"])
     return HTMLResponse(f"""<!doctype html><meta charset=utf-8>
 <meta name=viewport content="width=device-width,initial-scale=1"><title>MCP Пятёрочки</title>
 <style>
@@ -117,8 +117,8 @@ input[type=text],input[type=password]{{box-sizing:border-box;width:100%;max-widt
 <p>Состояние:</p><div id="summary" class="status"></div>
 <button id="refresh_status" type="button">Обновить состояние</button></section>
 <script>
-const initialSummary={json.dumps(summary,ensure_ascii=False)};
-document.getElementById('summary').textContent=JSON.parse(initialSummary).configured?'Настроено.':'Пока не настроено: импортируй HAR или заполни поля ниже.';
+const initiallyConfigured={json.dumps(configured)};
+document.getElementById('summary').textContent=initiallyConfigured?'Настроено.':'Пока не настроено: импортируй HAR или заполни поля ниже.';
 function apiUrl(name){{const base=window.location.pathname.replace(/\/+$/,'');return base+'/'+name;}}
 function setStatus(id,message,kind){{const el=document.getElementById(id);el.textContent=message;el.className='status '+(kind||'');}}
 function describe(data){{if(data.message)return data.message;return data.error||JSON.stringify(data,null,2);}}
