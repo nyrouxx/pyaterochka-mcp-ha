@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 import os
 import secrets
 import tempfile
@@ -22,6 +23,7 @@ DATA = Path("/data")
 TOKEN_FILE = DATA / "mcp_bearer_token"
 MAX_HAR_BYTES = 50 * 1024 * 1024
 MAX_JSON_BYTES = 256 * 1024
+LOGGER = logging.getLogger("pyaterochka_mcp_ha")
 
 
 def get_token() -> str:
@@ -55,13 +57,20 @@ async def auth_middleware(scope, receive, send):
 def _safe_config_summary() -> dict[str, object]:
     config = load_config()
     return {
-        "configured": config.has_browser_session(),
+        "configured": _has_credentials(config) and bool(config.store_id),
         "transport": config.transport,
         "store_id": config.store_id,
         "headers": sorted(config.headers),
         "cookie_names": sorted(config.cookies),
         "endpoints": sorted(config.endpoints),
     }
+
+
+def _has_credentials(config) -> bool:
+    return bool(config.cookies) or any(
+        config.headers.get(name)
+        for name in ("authorization", "x-authorization", "x-session-id")
+    )
 
 
 async def panel(_: Request):
@@ -71,68 +80,81 @@ async def panel(_: Request):
 <meta name=viewport content="width=device-width,initial-scale=1"><title>MCP Пятёрочки</title>
 <style>
 body{{font:16px system-ui;max-width:820px;margin:2em auto;padding:0 1em;color:#202124}}
-code,pre,textarea{{background:#f1f3f4;padding:.5em;overflow-wrap:anywhere}}
-textarea{{box-sizing:border-box;width:100%;min-height:110px;font:13px monospace}}
-button{{padding:.65em 1em;margin:.4em 0}}section{{border-top:1px solid #ccc;padding:1em 0}}details{{margin:1em 0}}
+code,pre{{background:#f1f3f4;padding:.5em;overflow-wrap:anywhere}}button{{padding:.7em 1em;margin:.4em 0}}
+section{{border-top:1px solid #ccc;padding:1em 0}}label{{display:block;margin:.7em 0}}
+input[type=text],input[type=password]{{box-sizing:border-box;width:100%;max-width:620px;padding:.55em}}
+.status{{padding:.8em;margin:.7em 0;border-radius:6px;background:#eef3f8;white-space:pre-wrap}}
+.ok{{background:#e8f5e9}}.error{{background:#ffebee}}.busy{{background:#fff8e1}}
 </style>
 <h2>MCP Пятёрочки</h2>
-<p>Здесь можно загрузить HAR из своего браузера или заполнить конфигурацию вручную.
-Файл HAR обрабатывается локально в Home Assistant: значения cookies и токенов не показываются на странице.</p>
+<p>Загрузи HAR из браузера, где ты вошёл на 5ka.ru. Файл обрабатывается локально в Home Assistant; значения cookies и токенов не показываются.</p>
 <section><h3>Импорт HAR — проще всего</h3>
 <ol><li>В Chrome на компьютере войди на <code>5ka.ru</code> через X5ID и выбери адрес.</li>
 <li>Открой DevTools → Network, включи Preserve log, очисти список.</li>
 <li>Найди товар, добавь один товар, открой корзину и экран итога, затем удали товар. Не переходи к оплате.</li>
-<li>Сохрани все запросы как HAR with content и выбери файл ниже.</li></ol>
-<input id="har" type="file" accept=".har,application/json">
-<button onclick="importHar()">Импортировать HAR</button><pre id="har_result"></pre>
-<p>Импорт извлекает session-заголовки, cookies, магазин и распознанные маршруты корзины. Используется обычный HTTP-запрос; Пятёрочка может ответить 403 на прямой запрос.</p>
+<li>Сохрани запросы как HAR with content и выбери файл ниже.</li></ol>
+<label>HAR-файл<br><input id="har" type="file" accept=".har,application/json"></label>
+<button id="import_button" type="button">Загрузить и импортировать HAR</button>
+<div id="har_result" class="status" role="status" aria-live="polite">Выбери HAR-файл, затем нажми кнопку импорта.</div>
+<p>После импорта появится отчёт: сколько запросов распознано, найден ли магазин и какие названия полей извлечены. Секретные значения в отчёт не попадают.</p>
 </section>
 <section><h3>Ручная настройка</h3>
-<p>Если заполняешь вручную, возьми значения из HAR локально. В чат их не отправляй.</p>
+<p>Используй этот раздел только если HAR импортировать не получается. Вставляй значения из HAR в отдельные поля, без JSON. Секреты в чат не отправляй.</p>
 <form id="manual">
-<label>store_id<br><input name="store_id" autocomplete="off"></label>
-<p>Заголовки HTTP — JSON-объект:</p>
-<textarea name="headers" spellcheck="false" placeholder='{{"x-app-version":"…","x-authorization":"…","x-device-id":"…","x-session-id":"…","x-platform":"…"}}'></textarea>
-<p>Cookies — JSON-объект с именами и значениями cookies:</p>
-<textarea name="cookies" spellcheck="false" placeholder='{{"cookie_name":"cookie_value"}}'></textarea>
-<p>Маршруты endpoints — обычно их проще получить импортом HAR:</p>
-<textarea name="endpoints" spellcheck="false" placeholder='{{}}'></textarea>
-<button type="submit">Сохранить локально в Home Assistant</button></form><pre id="manual_result"></pre>
+<label>ID магазина (store_id)<input name="store_id" type="text" autocomplete="off" placeholder="Например, 123456" required></label>
+<label>x-app-version<input name="x_app_version" type="text" autocomplete="off"></label>
+<label>x-authorization<input name="x_authorization" type="password" autocomplete="off"></label>
+<label>x-device-id<input name="x_device_id" type="text" autocomplete="off"></label>
+<label>x-session-id<input name="x_session_id" type="password" autocomplete="off"></label>
+<label>x-platform<input name="x_platform" type="text" autocomplete="off" placeholder="Скопируй точное значение из HAR"></label>
+<label>Cookie (необязательно; вставь целиком из HAR)<input name="cookie" type="password" autocomplete="off"></label>
+<button id="manual_button" type="submit">Сохранить настройки</button></form>
+<div id="manual_result" class="status" role="status" aria-live="polite">Настройки пока не менялись.</div>
 </section>
 <section><h3>Подключение Quasar Bridge</h3>
 <p>URL: <code>http://АДРЕС_HOME_ASSISTANT:8765/mcp</code></p>
 <p>Bearer-токен: <code>{token}</code></p>
-<p>Состояние и названия сохранённых полей (без их значений):</p><pre id="summary"></pre></section>
+<p>Состояние:</p><div id="summary" class="status"></div>
+<button id="refresh_status" type="button">Обновить состояние</button></section>
 <script>
-document.getElementById('summary').textContent={json.dumps(summary,ensure_ascii=False)};
-async function showResult(id,response){{const data=await response.json();document.getElementById(id).textContent=JSON.stringify(data,null,2);}}
-async function importHar(){{const f=document.getElementById('har').files[0];if(!f){{alert('Выбери HAR-файл');return;}}
-const r=await fetch('import-har',{{method:'POST',headers:{{'Content-Type':'application/json'}},body:await f.text()}});await showResult('har_result',r);}}
-document.getElementById('manual').addEventListener('submit',async e=>{{e.preventDefault();const d=Object.fromEntries(new FormData(e.target));
-const r=await fetch('manual-config',{{method:'POST',headers:{{'Content-Type':'application/json'}},body:JSON.stringify(d)}});await showResult('manual_result',r);}});
+const initialSummary={json.dumps(summary,ensure_ascii=False)};
+document.getElementById('summary').textContent=JSON.parse(initialSummary).configured?'Настроено.':'Пока не настроено: импортируй HAR или заполни поля ниже.';
+function apiUrl(name){{const base=window.location.pathname.replace(/\/+$/,'');return base+'/'+name;}}
+function setStatus(id,message,kind){{const el=document.getElementById(id);el.textContent=message;el.className='status '+(kind||'');}}
+function describe(data){{if(data.message)return data.message;return data.error||JSON.stringify(data,null,2);}}
+async function postJson(path,payload){{const response=await fetch(apiUrl(path),{{method:'POST',headers:{{'Content-Type':'application/json'}},body:JSON.stringify(payload)}});
+let data;try{{data=await response.json();}}catch(_){{throw new Error('Сервер вернул HTTP '+response.status+' без читаемого ответа. Обнови страницу аддона и проверь его журнал.');}}
+if(!response.ok)throw new Error(data.error||('Ошибка HTTP '+response.status));return data;}}
+document.getElementById('import_button').addEventListener('click',async()=>{{const file=document.getElementById('har').files[0];if(!file){{setStatus('har_result','Сначала выбери HAR-файл.','error');return;}}
+const button=document.getElementById('import_button');button.disabled=true;setStatus('har_result','Файл «'+file.name+'» ('+(file.size/1024/1024).toFixed(1)+' МиБ): загружаю и анализирую… Это может занять до минуты.','busy');
+try{{const response=await fetch(apiUrl('import-har'),{{method:'POST',headers:{{'Content-Type':'application/json'}},body:await file.arrayBuffer()}});
+let data;try{{data=await response.json();}}catch(_){{throw new Error('Ответ сервера не распознан (HTTP '+response.status+'). Проверь журнал аддона.');}}
+if(!response.ok){{const details=[];if(data.observed_5ka_api_calls!==undefined)details.push('Запросов 5ka.ru: '+data.observed_5ka_api_calls);if(data.captured_header_names)details.push('Заголовки: '+(data.captured_header_names.join(', ')||'не найдены'));if(data.captured_cookie_names)details.push('Cookies: '+(data.captured_cookie_names.join(', ')||'не найдены'));setStatus('har_result',(data.error||('Ошибка HTTP '+response.status))+(details.length?'\n\n'+details.join('\n'):''),'error');return;}}
+setStatus('har_result',describe(data)+'\n\nНайдено API-запросов: '+data.observed_5ka_api_calls+'\nID магазина: '+(data.store_id||'не найден')+'\nСессионные заголовки: '+(data.captured_header_names.join(', ')||'не найдены')+'\nCookies: '+(data.captured_cookie_names.join(', ')||'не найдены')+'\nМаршруты: '+(data.configured_endpoint_names.join(', ')||'не найдены'),data.configured?'ok':'error');
+document.getElementById('summary').textContent=data.configured?'Настроено.':'Импорт завершился, но для работы не хватает данных. Смотри отчёт импорта.';}}
+catch(error){{setStatus('har_result','Импорт не выполнен: '+(error.message||String(error))+'\n\nЕсли ошибка повторится, обнови страницу и пришли сюда этот текст ошибки. HAR присылать не нужно.','error');}}
+finally{{button.disabled=false;}}}});
+document.getElementById('manual').addEventListener('submit',async e=>{{e.preventDefault();const button=document.getElementById('manual_button');button.disabled=true;setStatus('manual_result','Сохраняю настройки…','busy');
+const form=Object.fromEntries(new FormData(e.target));const headers={{}};for(const [field,name] of [['x_app_version','x-app-version'],['x_authorization','x-authorization'],['x_device_id','x-device-id'],['x_session_id','x-session-id'],['x_platform','x-platform']])if(form[field])headers[name]=form[field];
+try{{const data=await postJson('manual-config',{{store_id:form.store_id,headers,cookie:form.cookie}});setStatus('manual_result','Настройки сохранены. Заголовки: '+data.headers.join(', ')+'; cookies: '+(data.cookie_names.join(', ')||'нет')+'.','ok');document.getElementById('summary').textContent='Настроено.';}}
+catch(error){{setStatus('manual_result','Не удалось сохранить: '+(error.message||String(error)),'error');}}
+finally{{button.disabled=false;}}}});
+document.getElementById('refresh_status').addEventListener('click',async()=>{{try{{const response=await fetch(apiUrl('healthz'));const data=await response.json();document.getElementById('summary').textContent=data.configured?'Настроено. Заголовки: '+data.headers.join(', ')+'; cookies: '+(data.cookie_names.join(', ')||'нет')+'.':'Пока не настроено.';}}catch(error){{document.getElementById('summary').textContent='Не удалось получить состояние: '+error.message;}}}});
 </script>""")
 
 
-def _json_object(value: object, field: str) -> dict:
-    if isinstance(value, str):
-        value = json.loads(value or "{}")
-    if not isinstance(value, dict):
-        raise ValueError(f"Поле {field} должно быть JSON-объектом.")
-    return value
-
-
-def _manual_fields(payload: dict) -> tuple[dict[str, str], dict[str, str], dict]:
-    raw_headers = _json_object(payload.get("headers", "{}"), "headers")
-    raw_cookies = _json_object(payload.get("cookies", "{}"), "cookies")
-    raw_endpoints = _json_object(payload.get("endpoints", "{}"), "endpoints")
-    if len(raw_headers) > 100 or len(raw_cookies) > 300 or len(raw_endpoints) > 100:
-        raise ValueError("Слишком много полей конфигурации.")
-    headers = {str(k).lower(): str(v)[:16_384] for k, v in raw_headers.items()}
-    cookies = {str(k): str(v)[:16_384] for k, v in raw_cookies.items()}
-    if any(not isinstance(value, dict) for value in raw_endpoints.values()):
-        raise ValueError("Каждый endpoint должен быть JSON-объектом.")
-    endpoints = {str(k): v for k, v in raw_endpoints.items()}
-    return headers, cookies, endpoints
+def _manual_fields(payload: dict) -> tuple[dict[str, str], dict[str, str]]:
+    raw_headers = payload.get("headers") or {}
+    if not isinstance(raw_headers, dict):
+        raise ValueError("Не удалось прочитать поля заголовков. Обнови страницу и попробуй снова.")
+    headers = {str(k).lower(): str(v)[:16_384] for k, v in raw_headers.items() if v}
+    cookie_header = str(payload.get("cookie") or "")[:32_768]
+    cookies: dict[str, str] = {}
+    for item in cookie_header.split(";"):
+        name, sep, value = item.strip().partition("=")
+        if sep and name:
+            cookies[name] = value
+    return headers, cookies
 
 
 async def manual_config(request: Request):
@@ -146,15 +168,14 @@ async def manual_config(request: Request):
         if not isinstance(payload, dict):
             raise ValueError("Ожидается JSON-объект конфигурации.")
         store_id = validate_identifier(str(payload.get("store_id") or ""), field="store_id")
-        headers, cookies, endpoints = _manual_fields(payload)
+        headers, cookies = _manual_fields(payload)
         config = load_config()
         config.store_id = store_id
         config.transport = "http"
-        config.headers = headers
-        config.cookies = cookies
-        config.endpoints = endpoints
-        if not config.has_browser_session():
-            raise ValueError("Добавь session-заголовки или cookies из своей сессии 5ka.ru.")
+        config.headers.update(headers)
+        config.cookies.update(cookies)
+        if not _has_credentials(config):
+            raise ValueError("Не хватает данных сессии. Вставь x-authorization или x-session-id из HAR; можно также вставить Cookie целиком.")
         save_config(config)
         return JSONResponse({"ok": True, **_safe_config_summary()})
     except (ValueError, json.JSONDecodeError) as exc:
@@ -178,21 +199,50 @@ async def import_har_upload(request: Request):
             )
         finally:
             temp_path.unlink(missing_ok=True)
+        api_calls = report.get("observed_5ka_api_calls", 0)
+        if api_calls == 0:
+            return JSONResponse({
+                "ok": False,
+                "error": "HAR открылся, но в нём не найдено запросов к API 5ka.ru. Экспортируй HAR with content со страницы 5ka.ru после входа и действий с корзиной.",
+            }, status_code=400)
         config.transport = "http"
+        if not _has_credentials(config):
+            return JSONResponse({
+                "ok": False,
+                "error": "HAR прочитан, запросы 5ka.ru есть, но сессионные данные не найдены. Проверь, что был выполнен вход и HAR экспортирован с content.",
+                "observed_5ka_api_calls": api_calls,
+                "captured_header_names": report.get("captured_session_headers", []),
+                "captured_cookie_names": report.get("captured_cookie_names", []),
+            }, status_code=400)
+        if not config.store_id:
+            return JSONResponse({
+                "ok": False,
+                "error": "HAR прочитан и сессия найдена, но ID магазина не обнаружен. Выбери адрес/магазин на 5ka.ru и экспортируй новый HAR.",
+                "observed_5ka_api_calls": api_calls,
+                "captured_header_names": report.get("captured_session_headers", []),
+                "captured_cookie_names": report.get("captured_cookie_names", []),
+            }, status_code=400)
         save_config(config)
         return JSONResponse({
             "ok": True,
-            "observed_5ka_api_calls": report["observed_5ka_api_calls"],
+            "configured": True,
+            "message": "HAR успешно импортирован и настройки сохранены.",
+            "observed_5ka_api_calls": api_calls,
             "store_id": config.store_id,
-            "session_captured": config.has_browser_session(),
-            "captured_header_names": report["captured_session_headers"],
-            "captured_cookie_names": report["captured_cookie_names"],
+            "captured_header_names": report.get("captured_session_headers", []),
+            "captured_cookie_names": report.get("captured_cookie_names", []),
             "configured_endpoint_names": sorted(config.endpoints),
             "transport": config.transport,
             "note": "Значения секретов не выводились; временный HAR удалён.",
         })
-    except (ValueError, json.JSONDecodeError, OSError) as exc:
-        return JSONResponse({"ok": False, "error": f"Не удалось импортировать HAR: {type(exc).__name__}. Проверь формат файла."}, status_code=400)
+    except (ValueError, json.JSONDecodeError) as exc:
+        return JSONResponse({"ok": False, "error": f"Файл не удалось разобрать: {exc}"}, status_code=400)
+    except OSError as exc:
+        LOGGER.exception("Ошибка чтения временного HAR-файла")
+        return JSONResponse({"ok": False, "error": f"Не удалось прочитать файл на стороне аддона ({type(exc).__name__}). Проверь свободное место и журнал аддона."}, status_code=500)
+    except Exception as exc:
+        LOGGER.exception("Неожиданная ошибка импорта HAR")
+        return JSONResponse({"ok": False, "error": f"Внутренняя ошибка импорта ({type(exc).__name__}). Подробности записаны в журнал аддона без содержимого HAR."}, status_code=500)
 
 
 async def health(_: Request):
