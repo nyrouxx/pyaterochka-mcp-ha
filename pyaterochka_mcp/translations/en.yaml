@@ -1,0 +1,4 @@
+configuration:
+  ha_cart_users:
+    name: Users with cart access
+    description: Add the Home Assistant user IDs allowed to view and edit the cart. If the list is empty, users can search for products.

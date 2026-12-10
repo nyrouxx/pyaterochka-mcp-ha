@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import asyncio
-from html import escape
 import json
 import logging
 import os
@@ -87,7 +86,6 @@ async def panel(_: Request):
     configured = bool(_safe_config_summary()["configured"])
     page = Path(__file__).with_name("panel.html").read_text(encoding="utf-8")
     page = page.replace("__CONFIGURED__", "true" if configured else "false")
-    page = page.replace("__TOKEN__", escape(get_token()))
     return HTMLResponse(page)
 
 

@@ -1,6 +1,6 @@
 # Приложения Home Assistant
 
-В этом репозитории находится приложение **MCP Пятёрочки** — обёртка над [`pyaterochka-mcp`](https://github.com/shi-kirill/pyaterochka-mcp) для Home Assistant и Quasar Bridge.
+В этом репозитории находится приложение **MCP Пятёрочки** для подключения каталога и корзины к Home Assistant. Оно использует [`pyaterochka-mcp`](https://github.com/shi-kirill/pyaterochka-mcp).
 
 Добавь этот репозиторий в магазине приложений Home Assistant:
 

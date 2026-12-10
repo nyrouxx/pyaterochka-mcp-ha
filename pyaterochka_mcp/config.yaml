@@ -1,7 +1,7 @@
 name: MCP Пятёрочки
-version: 0.1.5
+version: 0.1.6
 slug: pyaterochka_mcp
-description: Обёртка над pyaterochka-mcp для Home Assistant и Quasar Bridge
+description: Каталог и корзина Пятёрочки через MCP для Home Assistant
 url: https://github.com/nyrouxx/pyaterochka-mcp-ha
 arch:
   - amd64
