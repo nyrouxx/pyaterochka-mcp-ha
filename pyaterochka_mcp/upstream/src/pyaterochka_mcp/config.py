@@ -17,20 +17,6 @@ DEFAULT_BASE_URLS = {
     "site": "https://5ka.ru",
 }
 
-SESSION_HEADER_NAMES = (
-    "authorization",
-    "x-authorization",
-    "x-session-id",
-    "x-tenant-id",
-    "x-capabilities",
-    "x-attributes",
-    "x-attributes-package",
-    "x-app-version",
-    "x-device-id",
-    "x-platform",
-    "x-user-segments",
-)
-
 
 def config_dir() -> Path:
     override = os.environ.get("PYATEROCHKA_MCP_CONFIG_DIR")
@@ -137,21 +123,16 @@ class CheckoutSettings:
 class Config:
     store_id: str | None = None
     mode: str = "delivery"
-    transport: str = "http"
     base_urls: dict[str, str] = field(default_factory=lambda: dict(DEFAULT_BASE_URLS))
     headers: dict[str, str] = field(default_factory=dict)
-    cookies: dict[str, str] = field(default_factory=dict)
     location: Location = field(default_factory=Location)
     saved_addresses: dict[str, SavedAddress] = field(default_factory=dict)
     endpoints: dict[str, dict[str, Any]] = field(default_factory=dict)
     checkout: CheckoutSettings = field(default_factory=CheckoutSettings)
     source: Literal["file", "inline"] = field(default="file", repr=False, compare=False)
 
-    def has_browser_session(self) -> bool:
-        lowered = {key.lower() for key in self.headers}
-        return bool(self.cookies) or any(
-            name in lowered for name in SESSION_HEADER_NAMES
-        )
+    def has_x5id_session(self) -> bool:
+        return bool(self.headers.get("authorization", "").lower().startswith("bearer "))
 
     def configured_private_endpoints(self) -> list[str]:
         return sorted(self.endpoints)
@@ -160,10 +141,7 @@ class Config:
         return {
             "store_id": self.store_id,
             "mode": self.mode,
-            "transport": self.transport,
             "base_urls": self.base_urls,
-            "headers": self.headers,
-            "cookies": self.cookies,
             "location": self.location.to_dict(),
             "saved_addresses": {
                 name: address.to_dict()
@@ -183,16 +161,10 @@ class Config:
         value = value or {}
         base_urls = dict(DEFAULT_BASE_URLS)
         base_urls.update(value.get("base_urls") or {})
-        transport = str(value.get("transport") or "http").lower()
-        if transport not in {"http", "chrome"}:
-            transport = "http"
         return cls(
             store_id=value.get("store_id"),
             mode=str(value.get("mode") or "delivery"),
-            transport=transport,
             base_urls=base_urls,
-            headers={str(k): str(v) for k, v in (value.get("headers") or {}).items()},
-            cookies={str(k): str(v) for k, v in (value.get("cookies") or {}).items()},
             location=Location.from_dict(value.get("location")),
             saved_addresses={
                 str(name): SavedAddress.from_dict(address)

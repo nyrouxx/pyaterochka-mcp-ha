@@ -2,92 +2,16 @@
 <html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>MCP Пятёрочки · Home Assistant</title>
 <style>
-:root{color-scheme:light;--green:#176b45;--green-dark:#105637;--ink:#17231d;--muted:#65736b;--line:#e2e9e4;--surface:#fff;--canvas:#f3f7f4}
-*{box-sizing:border-box}body{margin:0;background:var(--canvas);color:var(--ink);font:16px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif}
-.wrap{width:min(920px,calc(100% - 32px));margin:32px auto 64px}.hero{padding:10px 4px 24px}.eyebrow{color:var(--green);font-size:13px;font-weight:750;letter-spacing:.08em;text-transform:uppercase}
-h1{font-size:clamp(28px,5vw,40px);line-height:1.15;margin:7px 0 10px}.lead{max-width:680px;color:var(--muted);margin:0}
-.card{background:var(--surface);border:1px solid var(--line);border-radius:16px;padding:24px;margin:16px 0;box-shadow:0 5px 20px #173a2510}
-h2{font-size:21px;margin:0 0 6px}.sub{color:var(--muted);margin:0 0 18px}.steps{padding-left:22px;color:#34443a}.steps li{padding:3px 0}
-.drop{position:relative;display:grid;place-items:center;min-height:145px;border:2px dashed #9bb9a5;border-radius:13px;background:#f8fbf8;text-align:center;padding:20px;cursor:pointer;transition:.15s}
-.drop:hover,.drop.drag{border-color:var(--green);background:#eff8f1}.drop input{position:absolute;inset:0;width:100%;height:100%;opacity:0;cursor:pointer}.drop strong{display:block;color:var(--green-dark);font-size:17px}.filename{display:block;max-width:100%;overflow-wrap:anywhere;color:var(--muted);margin-top:5px}
-.actions{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-top:14px}.btn{border:0;border-radius:9px;padding:11px 17px;background:var(--green);color:white;font:650 15px system-ui;cursor:pointer}.btn:hover{background:var(--green-dark)}.btn:disabled{opacity:.55;cursor:wait}.btn.secondary{background:#edf3ee;color:var(--green-dark);border:1px solid var(--line)}
-.status{border-radius:10px;padding:13px 15px;margin-top:14px;background:#f1f5f2;color:#435249;white-space:pre-wrap;overflow-wrap:anywhere}.status:empty{display:none}.status.ok{background:#eaf6ed;color:#205d34}.status.error{background:#fff0ee;color:#8e2222}.status.busy{background:#fff8e7;color:#705000}.progress{height:6px;background:#e6ece7;border-radius:8px;overflow:hidden;margin-top:12px}.progress>i{display:block;height:100%;width:0;background:var(--green);transition:width .15s}.progress.indeterminate>i{width:35%;animation:slide 1.1s ease-in-out infinite alternate}@keyframes slide{to{transform:translateX(185%)}}
-.hint{color:var(--muted);font-size:13px;margin:4px 0}
-.note{font-size:13px;color:var(--muted);margin-top:16px}
-.browser{width:100%;height:min(68vh,720px);min-height:440px;border:1px solid var(--line);border-radius:12px;background:#111;margin-top:14px}
-@media(max-width:620px){.wrap{width:calc(100% - 20px);margin:16px auto 36px}.card{padding:17px;border-radius:13px}.btn{width:100%}.actions{gap:6px}}
+:root{color-scheme:light;--green:#176b45;--ink:#17231d;--muted:#65736b;--line:#e2e9e4;--canvas:#f3f7f4}*{box-sizing:border-box}body{margin:0;background:var(--canvas);color:var(--ink);font:16px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif}.wrap{width:min(720px,calc(100% - 28px));margin:32px auto}.card{background:#fff;border:1px solid var(--line);border-radius:16px;padding:24px;margin:16px 0}h1{font-size:clamp(28px,5vw,38px);margin:8px 0}h2{font-size:21px;margin:0 0 6px}.muted{color:var(--muted)}label{display:block;font-weight:650;margin:14px 0 5px}input{width:100%;border:1px solid #becbc1;border-radius:9px;padding:12px;font:inherit}.row{display:flex;gap:10px;align-items:end}.row>div{flex:1}.btn{border:0;border-radius:9px;padding:12px 17px;background:var(--green);color:white;font:650 15px system-ui;cursor:pointer}.btn.secondary{background:#edf3ee;color:#164d32;border:1px solid var(--line)}.btn:disabled{opacity:.55}.status{border-radius:9px;padding:12px;margin-top:14px;background:#eef3ef;white-space:pre-wrap}.ok{background:#e8f5eb;color:#205d34}.error{background:#fff0ee;color:#8e2222}.hidden{display:none!important}.note{font-size:13px;color:var(--muted)}@media(max-width:600px){.wrap{margin:16px auto}.card{padding:18px}.row{display:block}.row .btn{width:100%;margin-top:10px}}
 </style></head>
-<body data-configured="__CONFIGURED__" data-delivery-configured="__DELIVERY_CONFIGURED__" data-browser-running="__BROWSER_RUNNING__"><main class="wrap">
-<header class="hero"><div class="eyebrow">Home Assistant</div><h1>MCP Пятёрочки</h1><p class="lead">Войди в аккаунт Пятёрочки через браузер аддона или импортируй HAR. Настройки сессии сохраняются внутри Home Assistant.</p></header>
-<section class="card"><h2>1. Вход через браузер</h2><p class="sub">Открой сайт в изолированном Chromium, войди по телефону и SMS, затем выбери адрес доставки. Для распознавания координат и магазина добавь один товар в корзину и удали его. Браузер остаётся внутри Ingress Home Assistant; отдельный порт наружу не открывается.</p>
-<div class="actions"><button class="btn" id="browser_start" type="button">Открыть браузер Пятёрочки</button><button class="btn secondary" id="browser_stop" type="button">Сохранить сессию и закрыть</button></div>
-<div id="browser_result" class="status" role="status" aria-live="polite"></div><iframe id="browser_frame" class="browser" title="Вход в Пятёрочку через браузер" hidden></iframe>
-<p class="hint">После входа оставь вкладку открытой. Аддон будет брать актуальные cookies и заголовки из браузера.</p></section>
-<section class="card"><h2>2. Импорт HAR</h2><p class="sub">Запасной способ: аддон заполнит сессию, магазин и адрес доставки по запросам из Chrome.</p>
-<ol class="steps"><li>Войди на <b>5ka.ru</b> в Chrome.</li><li>Открой DevTools → Network и включи <b>Preserve log</b>.</li><li>Выбери адрес доставки и открой корзину. Если она пустая, добавь один товар, открой корзину и удали его.</li><li>Сохрани запросы через <b>Export HAR (with sensitive data)</b>.</li></ol>
-<label class="drop" id="dropzone"><input id="har" type="file" accept=".har,application/json"><span><strong>Нажми, чтобы выбрать HAR-файл</strong><span class="filename" id="filename">Файл ещё не выбран</span></span></label>
-<div class="actions"><button class="btn" id="import_button" type="button">Загрузить и импортировать</button><span class="hint">HAR до __MAX_HAR_MIB__ МиБ</span></div>
-<div id="progress" class="progress" hidden><i></i></div><div id="har_result" class="status" role="status" aria-live="polite">Выбери файл, затем нажми «Загрузить и импортировать».</div>
-<div id="delivery_result" class="status" role="status" aria-live="polite"></div>
-<p class="hint">Ручные поля находятся на вкладке «Конфигурация» аддона.</p>
-<p class="note">HAR содержит секреты сессии. Он передаётся только этому аддону и удаляется после обработки. Не отправляй его в чат.</p></section>
-<section class="card"><h2>3. Подключение к Home Assistant</h2><p class="sub">Подтверди обнаруженную Пятёрочку в «Настройки → Устройства и службы». Доступ к корзине задаётся в конфигурации аддона в поле «Пользователи с доступом к корзине».</p>
-<div id="summary" class="status" role="status" aria-live="polite"></div><button id="refresh_status" class="btn secondary" type="button">Обновить статус</button></section>
-<p class="note">Пятёрочка иногда блокирует прямые HTTP-запросы. В таком случае импорт HAR может пройти, а вызовы получат ошибку 403.</p>
+<body data-signed-in="__SIGNED_IN__"><main class="wrap">
+<p class="muted">Home Assistant · MCP Пятёрочки</p><h1>Вход в X5 ID</h1>
+<section class="card"><h2>Подключение аккаунта</h2><p class="muted">Укажи номер телефона, затем введи код из SMS. Токены сохраняются в закрытом каталоге аддона и обновляются автоматически. Пароли, SMS-коды и cookies в конфигурацию аддона вводить не нужно.</p>
+<div id="phone_step"><label for="phone">Телефон</label><div class="row"><div><input id="phone" type="tel" autocomplete="tel" placeholder="+7 900 123-45-67"></div><button id="send" class="btn">Получить код</button></div></div>
+<div id="code_step" class="hidden"><label for="code">Код из SMS</label><div class="row"><div><input id="code" inputmode="numeric" autocomplete="one-time-code" maxlength="4" placeholder="1234"></div><button id="verify" class="btn">Войти</button></div><p class="note">Код отправляется напрямую X5 ID и не записывается в журнал.</p></div>
+<div id="result" class="status" role="status" aria-live="polite"></div>
+<div id="signed" class="hidden"><p class="status ok">Аккаунт X5 ID подключён. Токен будет обновляться автоматически.</p><button id="logout" class="btn secondary">Отключить аккаунт</button></div>
+</section><section class="card"><h2>Подключение MCP</h2><p>Интеграция публикует инструменты Пятёрочки через встроенный MCP Home Assistant. Отдельный сетевой порт и список разрешённых HA-пользователей не требуются.</p><p class="note">После обновления аддона проверь «Настройки → Устройства и службы → MCP». Выбор адреса доставки и магазина выполняется доступными инструментами аккаунта, если API Пятёрочки их возвращает.</p><button id="refresh" class="btn secondary">Обновить статус</button><div id="summary" class="status"></div></section>
 </main><script>
-const $=id=>document.getElementById(id);const newline=String.fromCharCode(10);
-const maxHarMiB = __MAX_HAR_MIB__;
-function apiUrl(name){const base=window.location.pathname.replace(/\/+$/,'');return base+'/'+name;}
-function status(id,text,kind=''){const el=$(id);el.textContent=text;el.className='status '+kind;}
-function showDeliveryStatus(configured, hasSession) {
-  if (configured) {
-    status('delivery_result', 'Адрес доставки сохранён.', 'ok');
-  } else {
-    const hint = 'Запиши выбор адреса и открытие корзины на 5ka.ru, затем импортируй HAR ещё раз.';
-    status('delivery_result', hasSession ? hint : '');
-  }
-}
-function describeError(data,code){let message=data&&data.error?data.error:'Ошибка HTTP '+code;const details=[];if(data&&data.observed_5ka_api_calls!==undefined)details.push('Запросов 5ka.ru: '+data.observed_5ka_api_calls);if(data&&data.captured_header_names)details.push('Найденные заголовки: '+(data.captured_header_names.join(', ')||'нет'));if(data&&data.captured_cookie_names)details.push('Найденные cookies: '+(data.captured_cookie_names.join(', ')||'нет'));return message+(details.length?newline+newline+details.join(newline):'');}
-function showImportResult(data){const text=[data.message||'HAR обработан.','Найдено API-запросов: '+data.observed_5ka_api_calls,'ID магазина: '+(data.store_id||'не найден'),'Заголовки: '+(data.captured_header_names.join(', ')||'не найдены'),'Cookies: '+(data.captured_cookie_names.join(', ')||'не найдены'),'Маршруты: '+(data.configured_endpoint_names.join(', ')||'не найдены')].join(newline);status('har_result',text,data.configured?'ok':'error');$('summary').textContent=data.configured?'Данные сессии сохранены.':'Данные импортированы не полностью.';}
-function uploadHar(file){return new Promise((resolve,reject)=>{const xhr=new XMLHttpRequest();xhr.open('POST',apiUrl('import-har'));xhr.setRequestHeader('Content-Type','application/json');xhr.timeout=600000;xhr.upload.onprogress=e=>{if(e.lengthComputable){const percent=Math.round(e.loaded/e.total*100);$('progress').hidden=false;$('progress').classList.remove('indeterminate');$('progress').firstElementChild.style.width=percent+'%';status('har_result','Загружаю HAR на Home Assistant… '+percent+'%','busy');}};xhr.upload.onload=()=>{$('progress').classList.add('indeterminate');status('har_result','Файл загружен. Разбираю запросы и сохраняю настройки…','busy');};xhr.onload=()=>{let data;try{data=JSON.parse(xhr.responseText);}catch(_){reject(new Error('Аддон вернул нечитаемый ответ (HTTP '+xhr.status+'). Открой журнал аддона.'));return;}if(xhr.status<200||xhr.status>=300){reject(new Error(describeError(data,xhr.status)));return;}resolve(data);};xhr.onerror=()=>reject(new Error('Браузер не смог связаться с аддоном. Обнови страницу панели и проверь, что аддон запущен.'));xhr.ontimeout=()=>reject(new Error('Загрузка и обработка заняли больше 10 минут. Попробуй HAR поменьше.'));xhr.onabort=()=>reject(new Error('Загрузка отменена.'));xhr.send(file);});}
-$('har').addEventListener('change',e=>{const file=e.target.files[0];$('filename').textContent=file?file.name+' · '+(file.size/1024/1024).toFixed(1)+' МиБ':'Файл ещё не выбран';if(file)status('har_result','Файл выбран. Нажми «Загрузить и импортировать».');});
-const drop=$('dropzone');for(const name of ['dragenter','dragover'])drop.addEventListener(name,e=>{e.preventDefault();drop.classList.add('drag');});for(const name of ['dragleave','drop'])drop.addEventListener(name,e=>{e.preventDefault();drop.classList.remove('drag');});drop.addEventListener('drop',e=>{const file=e.dataTransfer.files[0];if(!file)return;const transfer=new DataTransfer();transfer.items.add(file);$('har').files=transfer.files;$('har').dispatchEvent(new Event('change',{bubbles:true}));});
-$('import_button').addEventListener('click', async () => {
-  const file = $('har').files[0];
-  if (!file) {
-    status('har_result', 'Сначала выбери HAR-файл.', 'error');
-    return;
-  }
-  if (file.size > maxHarMiB * 1024 * 1024) {
-    status('har_result', `HAR превышает лимит ${maxHarMiB} МиБ.`, 'error');
-    return;
-  }
-
-  const button = $('import_button');
-  const progress = $('progress');
-  button.disabled = true;
-  progress.hidden = false;
-  progress.classList.add('indeterminate');
-  progress.firstElementChild.style.width = '';
-  status('har_result', `Отправляю «${file.name}» на Home Assistant…`, 'busy');
-  try {
-    const data = await uploadHar(file);
-    showImportResult(data);
-    showDeliveryStatus(data.delivery_configured, data.configured);
-  } catch (error) {
-    status('har_result', error.message || String(error), 'error');
-  } finally {
-    progress.hidden = true;
-    button.disabled = false;
-  }
-});
-async function refreshStatus(){try{const response=await fetch(apiUrl('healthz'));const data=await response.json();$('summary').textContent=data.configured?'Настроено. Заголовки: '+data.headers.join(', ')+'; cookies: '+(data.cookie_names.join(', ')||'нет'):'Пока не настроено.';showDeliveryStatus(data.delivery_configured, data.configured);}catch(error){$('summary').textContent='Не удалось получить статус: '+error.message;}}
-$('refresh_status').addEventListener('click',refreshStatus);
-function showBrowser(){const frame=$('browser_frame');const socket=new URL(apiUrl('vnc/websockify'),window.location.href);socket.protocol=socket.protocol==='https:'?'wss:':'ws:';frame.src=apiUrl('vnc/vnc.html')+'?autoconnect=1&resize=remote&path='+encodeURIComponent(socket.pathname);frame.hidden=false;}
-async function browserAction(action){const button=$('browser_'+action);button.disabled=true;status('browser_result',action==='start'?'Запускаю браузер…':'Сохраняю сессию и закрываю браузер…','busy');try{const response=await fetch(apiUrl('browser/'+action),{method:'POST'});const data=await response.json();if(!response.ok||!data.ok)throw new Error(data.error||'Ошибка браузера');status('browser_result',action==='start'?'Браузер запущен. Войди в аккаунт и выбери адрес доставки. Cookies: '+data.cookie_count+'; заголовки: '+(data.header_names.join(', ')||'ожидаются после входа'):'Сессия сохранена. Cookies: '+data.cookie_count+'; заголовки: '+data.header_names.join(', '), 'ok');if(action==='start')showBrowser();else $('browser_frame').hidden=true;}catch(error){status('browser_result',error.message||String(error),'error');}finally{button.disabled=false;}}
-$('browser_start').addEventListener('click',()=>browserAction('start'));$('browser_stop').addEventListener('click',()=>browserAction('stop'));
-const configured = document.body.dataset.configured === 'true';
-status('summary', configured ? 'Настроено.' : 'Пока не настроено. Сначала импортируй HAR.', configured ? 'ok' : '');
-showDeliveryStatus(document.body.dataset.deliveryConfigured === 'true', configured);
-if(document.body.dataset.browserRunning==='true'){showBrowser();status('browser_result','Браузер уже запущен. Продолжи вход в открытом окне.','ok');}
+const $=id=>document.getElementById(id);let flowId=null;function url(p){return location.pathname.replace(/\/+$/,'')+'/'+p}function show(id,text,kind=''){const e=$(id);e.textContent=text;e.className='status '+kind}async function post(path,data={}){const r=await fetch(url(path),{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)});const j=await r.json();if(!r.ok||!j.ok)throw Error(j.error||'Ошибка HTTP '+r.status);return j}function setSigned(on){$('phone_step').classList.toggle('hidden',on);$('code_step').classList.add('hidden');$('signed').classList.toggle('hidden',!on)}$('send').onclick=async()=>{const b=$('send');b.disabled=true;show('result','Запрашиваю SMS-код…');try{const d=await post('auth/start',{phone:$('phone').value});flowId=d.flow_id;$('phone_step').classList.add('hidden');$('code_step').classList.remove('hidden');show('result','Код отправлен. Введи четыре цифры.','ok')}catch(e){show('result',e.message,'error')}finally{b.disabled=false}};$('verify').onclick=async()=>{const b=$('verify');b.disabled=true;show('result','Проверяю код…');try{await post('auth/verify',{flow_id:flowId,code:$('code').value});show('result','Вход выполнен.','ok');setSigned(true)}catch(e){show('result',e.message,'error')}finally{b.disabled=false}};$('logout').onclick=async()=>{try{await post('auth/logout');setSigned(false);show('result','Аккаунт отключён.')}catch(e){show('result',e.message,'error')}};$('refresh').onclick=refresh;async function refresh(){try{const r=await fetch(url('healthz'));const d=await r.json();$('summary').textContent=d.signed_in?'X5 ID подключён.':'X5 ID пока не подключён.';setSigned(d.signed_in)}catch(e){show('summary','Статус недоступен: '+e.message,'error')}}setSigned(document.body.dataset.signedIn==='true');refresh();
 </script></body></html>

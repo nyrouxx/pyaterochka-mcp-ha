@@ -8,7 +8,7 @@ own account.
 
 ```bash
 python3.12 -m venv .venv
-.venv/bin/pip install -e '.[dev,capture]'
+.venv/bin/pip install -e '.[dev]'
 .venv/bin/pytest -q
 .venv/bin/ruff check .
 .venv/bin/pip-audit

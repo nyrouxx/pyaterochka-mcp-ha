@@ -70,7 +70,7 @@ async def test_403_does_not_echo_upstream_body():
     respx.get("https://5d.5ka.ru/api/catalog/v3/stores/STORE_CODE/search").mock(
         return_value=Response(403, text="secret upstream diagnostic")
     )
-    config = Config(store_id="STORE_CODE", cookies={"session": "secret"})
+    config = Config(store_id="STORE_CODE")
     async with PyaterochkaClient(config) as client:
         with pytest.raises(PyaterochkaAuthError) as captured:
             await client.search("молоко")
@@ -93,7 +93,6 @@ async def test_http_transport_never_follows_cross_origin_redirect():
     config = Config(
         store_id="STORE_CODE",
         headers={"x-authorization": "SECRET_HDR"},
-        cookies={"session": "SECRET_COOKIE"},
     )
 
     async with PyaterochkaClient(config) as client:
@@ -314,7 +313,7 @@ async def test_view_cart_follows_first_party_order_routes():
             },
         )
     )
-    async with PyaterochkaClient(Config(cookies={"session": "secret"})) as client:
+    async with PyaterochkaClient(Config()) as client:
         cart = await client.get_cart()
 
     assert list_route.called
@@ -388,7 +387,7 @@ async def test_existing_cart_item_is_updated_with_exact_quantity():
             },
         )
     )
-    async with PyaterochkaClient(Config(cookies={"session": "secret"})) as client:
+    async with PyaterochkaClient(Config()) as client:
         cart = await client.add_to_cart("42", 2)
 
     assert update_route.called

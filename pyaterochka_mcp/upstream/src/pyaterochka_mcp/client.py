@@ -11,7 +11,6 @@ from typing import Any
 
 import httpx
 
-from .browser_bridge import BrowserBridgeError, ChromeBridge
 from .checkout_guard import to_kopecks
 from .config import Config
 from .endpoints import resolve_endpoint
@@ -765,33 +764,19 @@ class PyaterochkaClient:
     def __init__(self, config: Config) -> None:
         self.config = config
         self._client: httpx.AsyncClient | None = None
-        self._browser: ChromeBridge | None = None
 
     async def __aenter__(self) -> PyaterochkaClient:
-        if self.config.transport == "chrome":
-            self._browser = ChromeBridge(timeout=20.0)
-        else:
-            cookies = httpx.Cookies()
-            for name, value in self.config.cookies.items():
-                cookies.set(
-                    str(name),
-                    str(value),
-                    domain=".5ka.ru",
-                    path="/",
-                )
-            self._client = httpx.AsyncClient(
-                headers=DEFAULT_HEADERS,
-                cookies=cookies,
-                timeout=httpx.Timeout(20.0),
-                follow_redirects=False,
-            )
+        self._client = httpx.AsyncClient(
+            headers=DEFAULT_HEADERS,
+            timeout=httpx.Timeout(20.0),
+            follow_redirects=False,
+        )
         return self
 
     async def __aexit__(self, *exc: object) -> None:
         if self._client is not None:
             await self._client.aclose()
             self._client = None
-        self._browser = None
 
     def _variables(self, extra: dict[str, Any] | None = None) -> dict[str, Any]:
         values = {
@@ -815,7 +800,7 @@ class PyaterochkaClient:
         params: dict[str, Any] | None = None,
         json_body: Any | None = None,
     ) -> Any:
-        if self._client is None and self._browser is None:
+        if self._client is None:
             raise PyaterochkaConfigError("Client used outside its async context.")
         spec = resolve_endpoint(self.config, name, self._variables(variables))
         if not allowed_5ka_url(str(spec["url"])):
@@ -839,40 +824,28 @@ class PyaterochkaClient:
 
         for attempt in range(attempts):
             try:
-                if self._browser is not None:
-                    response = await self._browser.request(
-                        method,
-                        spec["url"],
-                        params=query or None,
-                        json_body=body,
-                        headers=request_headers,
-                    )
-                    response_status = response.status_code
-                    response_content = response.content
-                else:
-                    assert self._client is not None
-                    async with self._client.stream(
-                        method,
-                        spec["url"],
-                        params=query or None,
-                        json=body,
-                        headers=request_headers or None,
-                    ) as streamed:
-                        content = bytearray()
-                        async for chunk in streamed.aiter_bytes():
-                            content.extend(chunk)
-                            if len(content) > MAX_JSON_BYTES:
-                                raise PyaterochkaApiError(
-                                    f"Response from {name} is too large to "
-                                    "expose safely."
-                                )
-                        response_status = streamed.status_code
-                        response_content = bytes(content)
+                assert self._client is not None
+                async with self._client.stream(
+                    method,
+                    spec["url"],
+                    params=query or None,
+                    json=body,
+                    headers=request_headers or None,
+                ) as streamed:
+                    content = bytearray()
+                    async for chunk in streamed.aiter_bytes():
+                        content.extend(chunk)
+                        if len(content) > MAX_JSON_BYTES:
+                            raise PyaterochkaApiError(
+                                f"Response from {name} is too large to expose safely."
+                            )
+                    response_status = streamed.status_code
+                    response_content = bytes(content)
             except httpx.DecodingError as exc:
                 raise PyaterochkaApiError(
                     f"Invalid compressed response from {name}; it was not retried."
                 ) from exc
-            except (httpx.HTTPError, BrowserBridgeError) as exc:
+            except httpx.HTTPError as exc:
                 if attempt + 1 < attempts:
                     await asyncio.sleep(0.35 * (attempt + 1))
                     continue
@@ -884,7 +857,8 @@ class PyaterochkaClient:
             if response_status in (401, 403):
                 raise PyaterochkaAuthError(
                     f"Pyaterochka rejected {name} with HTTP {response_status}. "
-                    "Refresh the local browser capture; do not paste cookies into chat."
+                    "Reconnect X5 ID in the add-on panel. If this repeats, the "
+                    "X5 API may not accept the mobile OAuth token for this route."
                 )
             if 300 <= response_status < 400:
                 raise PyaterochkaApiError(

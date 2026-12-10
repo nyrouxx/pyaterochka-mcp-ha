@@ -31,9 +31,6 @@ Repository = "https://github.com/shi-kirill/pyaterochka-mcp"
 Issues = "https://github.com/shi-kirill/pyaterochka-mcp/issues"
 
 [project.optional-dependencies]
-capture = [
-  "playwright>=1.50,<2",
-]
 dev = [
   "build>=1.2,<2",
   "pip-audit>=2.9,<3",
@@ -45,9 +42,6 @@ dev = [
 
 [project.scripts]
 pyaterochka-mcp = "pyaterochka_mcp.__main__:main"
-pyaterochka-capture = "pyaterochka_mcp.capture:main"
-pyaterochka-import-har = "pyaterochka_mcp.har_import:main"
-pyaterochka-probe = "pyaterochka_mcp.probe:main"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/pyaterochka_mcp"]

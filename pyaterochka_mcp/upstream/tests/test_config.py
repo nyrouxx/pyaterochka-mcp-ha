@@ -19,8 +19,6 @@ def test_config_is_owner_only(monkeypatch, tmp_path):
     monkeypatch.setenv("PYATEROCHKA_MCP_CONFIG_DIR", str(tmp_path))
     config = Config(
         store_id="STORE_CODE",
-        transport="chrome",
-        cookies={"session": "secret"},
         checkout=CheckoutSettings(preferred_payment_method_id=7),
         saved_addresses={
             "Дом": SavedAddress(
@@ -38,8 +36,6 @@ def test_config_is_owner_only(monkeypatch, tmp_path):
     assert stat.S_IMODE(path.stat().st_mode) == 0o600
     loaded = load_config()
     assert loaded.store_id == "STORE_CODE"
-    assert loaded.transport == "chrome"
-    assert loaded.cookies == {"session": "secret"}
     assert loaded.checkout.preferred_payment_method_id == 7
     assert loaded.saved_addresses["Дом"].store_id == "STORE_CODE"
     assert loaded.saved_addresses["Дом"].details == {"flat": "12"}
@@ -61,10 +57,7 @@ def test_existing_config_directory_permissions_are_repaired(monkeypatch, tmp_pat
 
 def test_inline_config_cannot_overwrite_disk_config(monkeypatch, tmp_path):
     monkeypatch.setenv("PYATEROCHKA_MCP_CONFIG_DIR", str(tmp_path))
-    disk_config = Config(
-        store_id="STORE_CODE",
-        cookies={"session": "real-session"},
-    )
+    disk_config = Config(store_id="STORE_CODE")
     path = save_config(disk_config)
     before = path.read_bytes()
 
@@ -81,8 +74,15 @@ def test_inline_config_cannot_overwrite_disk_config(monkeypatch, tmp_path):
     assert path.read_bytes() == before
 
 
-def test_unknown_transport_falls_back_to_http():
-    assert Config.from_dict({"transport": "unknown"}).transport == "http"
+def test_legacy_transport_and_session_fields_are_ignored():
+    config = Config.from_dict({
+        "transport": "chrome",
+        "headers": {"authorization": "Bearer old-token"},
+        "cookies": {"session": "old-cookie"},
+    })
+    assert not config.headers
+    assert "headers" not in config.to_dict()
+    assert "cookies" not in config.to_dict()
 
 
 def test_old_saved_address_without_comments_is_backward_compatible():

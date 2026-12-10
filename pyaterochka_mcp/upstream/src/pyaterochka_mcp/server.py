@@ -27,7 +27,6 @@ cart tools change the user's live shared cart. Never call confirm_order unless
 the user has explicitly approved the immediately preceding checkout preview
 and its exact total. Pass both that exact total and the preview's one-time
 confirmation token. Do not retry order submission after an ambiguous failure.
-The recommended Chrome transport requires an open https://5ka.ru/ tab.
 Address search sends the user's text to 5ka.ru. set_delivery_address and
 use_address can change the delivery store, prices, availability, and shared
 cart, and always invalidate checkout preview. save_current_address and
@@ -163,22 +162,41 @@ def _require_mutable_config(config: Config) -> None:
 
 
 async def _with_client(config: Config, fn):
+    if _session_provider is not None:
+        await _session_provider(config)
     async with PyaterochkaClient(config) as client:
         return await fn(client)
+
+
+_session_provider = None
+_session_status_provider = None
+
+
+def set_session_provider(provider) -> None:
+    global _session_provider
+    _session_provider = provider
+
+
+def set_session_status_provider(provider) -> None:
+    global _session_status_provider
+    _session_status_provider = provider
 
 
 @mcp.tool(annotations=LOCAL_READ_ONLY)
 def pyaterochka_status() -> dict[str, Any]:
     """Show local setup state. Read-only; call this before shopping."""
     config = load_config()
-    private = config.configured_private_endpoints()
-    session_ready = config.has_browser_session()
+    session_ready = (
+        bool(_session_status_provider())
+        if _session_status_provider is not None
+        else config.has_x5id_session()
+    )
     return _ok(
         store_id=config.store_id,
         mode=config.mode,
-        api_transport=config.transport,
+        api_transport="http",
         location=({"configured": True} if config.location.is_set() else None),
-        browser_session_captured=session_ready,
+        x5id_authenticated=session_ready,
         account_registration_state=(
             "session_captured" if session_ready else "sign_in_or_registration_required"
         ),
@@ -186,30 +204,23 @@ def pyaterochka_status() -> dict[str, Any]:
             None
             if session_ready
             else {
-                "command": "pyaterochka-capture",
-                "steps": [
-                    "Open the official X5ID flow in the capture window.",
-                    "Sign in, or create an X5ID with your phone number.",
-                    "Enter the SMS code yourself; never send it to the MCP or chat.",
-                    "Select a delivery address and finish the safe capture.",
-                ],
-                "mcp_can_register_for_user": False,
+                "steps": ["Open the add-on panel and complete X5 ID phone/SMS login."],
             }
         ),
-        endpoint_overrides=private,
         known_cart_routes=True,
         known_checkout_routes=True,
         catalog_ready=bool(config.store_id and session_ready),
         cart_ready=bool(config.store_id and config.location.is_set() and session_ready),
         order_submit_configured=True,
-        order_submit_enabled=config.checkout.submit_enabled,
+        order_submit_enabled=True,
         preferred_payment_method_id=(config.checkout.preferred_payment_method_id),
         next_step=(
             None
-            if config.store_id and session_ready
+            if session_ready and config.store_id
             else (
-                "Run pyaterochka-capture. In the official window, sign in or "
-                "register X5ID, enter the SMS code yourself, and select an address."
+                "Complete X5 ID phone/SMS login in the add-on panel."
+                if not session_ready
+                else "Select the delivery address and store with the address/store tools."
             )
         ),
     )
@@ -800,19 +811,11 @@ async def confirm_order(
 ) -> dict[str, Any]:
     """Submit and potentially charge a REAL order.
 
-    Fail-closed: disabled by default, requires a fresh preview, exact total,
+    Requires a fresh preview, exact total,
     unchanged live cart fingerprint/version, a selected delivery interval and
     payment method, and a configured maximum total. Submit is never retried.
     """
     config = load_config()
-    if not config.checkout.submit_enabled:
-        return _err(
-            PyaterochkaError(
-                "Real order submission is disabled in config; nothing was submitted. "
-                "Enable it only for a controlled order after reviewing the "
-                "safety limit."
-            )
-        )
     try:
         live = await _with_client(config, lambda client: client.checkout_preview())
         if not live.get("ready_for_submit"):

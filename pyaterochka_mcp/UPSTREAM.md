@@ -1,12 +1,5 @@
 # Vendored MCP source
 
-The `upstream/` directory contains the source of
-[`shi-kirill/pyaterochka-mcp`](https://github.com/shi-kirill/pyaterochka-mcp)
-at commit `91a5db429966289b0c1409d65113dc703e1d31cf` (tag `v0.6.0a6`). The
-upstream MIT license and third-party notices are retained in that directory.
+`upstream/` contains source from [`shi-kirill/pyaterochka-mcp`](https://github.com/shi-kirill/pyaterochka-mcp), pinned at commit `91a5db429966289b0c1409d65113dc703e1d31cf` (tag `v0.6.0a6`). The upstream MIT license and notices remain in that directory.
 
-The Home Assistant add-on installs this checked-in source tree during its
-container build. It does not fetch the upstream project at build or run time.
-`upstream/src/pyaterochka_mcp/browser_bridge.py` is adapted to communicate with
-the add-on's local Chromium instance through CDP; other add-on integration code
-is under `app/`.
+The add-on builds from this checked-in source tree. Its integration with Home Assistant is in `app/`; `app/x5_auth.py` implements the X5 ID OAuth phone/SMS flow. Browser, VNC, HAR capture/import, and manual session capture components have been removed from the vendored runtime.

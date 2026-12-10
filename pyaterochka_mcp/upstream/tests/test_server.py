@@ -19,7 +19,7 @@ def ready_summary() -> dict:
     }
 
 
-def test_status_offers_official_registration_onboarding(monkeypatch):
+def test_status_offers_phone_sms_onboarding(monkeypatch):
     monkeypatch.setattr(server, "load_config", lambda: Config())
 
     result = server.pyaterochka_status()
@@ -27,9 +27,7 @@ def test_status_offers_official_registration_onboarding(monkeypatch):
     assert result["ok"] is True
     assert result["account_registration_state"] == "sign_in_or_registration_required"
     onboarding = result["authentication_onboarding"]
-    assert onboarding["command"] == "pyaterochka-capture"
-    assert onboarding["mcp_can_register_for_user"] is False
-    assert any("SMS code yourself" in step for step in onboarding["steps"])
+    assert any("phone/SMS login" in step for step in onboarding["steps"])
 
 
 def test_status_does_not_expose_saved_coordinates_or_label(monkeypatch):
