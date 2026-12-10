@@ -4,7 +4,8 @@
 
 ## Установка
 
-- Marketplace устанавливает интеграции по ссылке на публичный GitHub-репозиторий. Пока этот репозиторий приватный, скопируй папку `custom_components/pyaterochka` в папку `custom_components` Home Assistant. Перезапусти Home Assistant, чтобы Core загрузил интеграцию.
+- Открой **Настройки → Marketplace → Добавить по ссылке** и укажи `nyrouxx/pyaterochka-mcp-ha`. Затем установи **Пятёрочку**. [Открыть в Marketplace](https://my.home-assistant.io/redirect/marketplace_repository/?owner=nyrouxx&repository=pyaterochka-mcp-ha&category=integration)
+- Для установки из файлов скопируй папку `custom_components/pyaterochka` в папку `custom_components` Home Assistant и перезапусти Core.
 - В разделе **Настройки → Устройства и службы → Добавить интеграцию** найди **Пятёрочка**. Введи телефон и код из SMS. Home Assistant хранит токены в закрытом хранилище и запрашивает повторный вход, если срок сессии X5 ID закончится.
 - Если установлен прежний аддон, после переключения на новую интеграцию останови аддон и убери его из набора инструментов MCP. Вход в X5 ID пройди заново.
 
