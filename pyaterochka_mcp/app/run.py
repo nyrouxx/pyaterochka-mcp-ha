@@ -100,6 +100,9 @@ async def announce_ha_mcp() -> None:
 
 @asynccontextmanager
 async def lifespan(_: Starlette):
+    # HTTPX info logs contain complete OAuth URLs, including session parameters.
+    logging.getLogger("httpx").setLevel(logging.WARNING)
+    logging.getLogger("httpcore").setLevel(logging.WARNING)
     server.set_session_provider(apply_session)
     server.set_session_status_provider(lambda: status()["signed_in"])
     migrate_old_capture_config()

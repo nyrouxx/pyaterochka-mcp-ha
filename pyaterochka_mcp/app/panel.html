@@ -8,10 +8,112 @@
 <p class="muted">Home Assistant · MCP Пятёрочки</p><h1>Вход в X5 ID</h1>
 <section class="card"><h2>Подключение аккаунта</h2><p class="muted">Укажи номер телефона, затем введи код из SMS. Токены сохраняются в закрытом каталоге аддона и обновляются автоматически. Пароли, SMS-коды и cookies в конфигурацию аддона вводить не нужно.</p>
 <div id="phone_step"><label for="phone">Телефон</label><div class="row"><div><input id="phone" type="tel" autocomplete="tel" placeholder="+7 900 123-45-67"></div><button id="send" class="btn">Получить код</button></div></div>
-<div id="code_step" class="hidden"><label for="code">Код из SMS</label><div class="row"><div><input id="code" inputmode="numeric" autocomplete="one-time-code" maxlength="4" placeholder="1234"></div><button id="verify" class="btn">Войти</button></div><p class="note">Код отправляется напрямую X5 ID и не записывается в журнал.</p></div>
+<div id="code_step" class="hidden"><label for="code">Код из SMS</label><div class="row"><div><input id="code" inputmode="numeric" autocomplete="one-time-code" maxlength="4" placeholder="1234"></div><button id="verify" class="btn">Войти</button></div><p class="note">Код отправляется напрямую X5 ID и не записывается в журнал.</p><button id="restart_login" class="btn secondary" type="button">Вернуться к номеру телефона</button></div>
 <div id="result" class="status" role="status" aria-live="polite"></div>
 <div id="signed" class="hidden"><p class="status ok">Аккаунт X5 ID подключён. Токен будет обновляться автоматически.</p><button id="logout" class="btn secondary">Отключить аккаунт</button></div>
 </section><section class="card"><h2>Подключение MCP</h2><p>Интеграция публикует инструменты Пятёрочки через встроенный MCP Home Assistant. Отдельный сетевой порт и список разрешённых HA-пользователей не требуются.</p><p class="note">После обновления аддона проверь «Настройки → Устройства и службы → MCP». Выбор адреса доставки и магазина выполняется доступными инструментами аккаунта, если API Пятёрочки их возвращает.</p><button id="refresh" class="btn secondary">Обновить статус</button><div id="summary" class="status"></div></section>
 </main><script>
-const $=id=>document.getElementById(id);let flowId=null;function url(p){return location.pathname.replace(/\/+$/,'')+'/'+p}function show(id,text,kind=''){const e=$(id);e.textContent=text;e.className='status '+kind}async function post(path,data={}){const r=await fetch(url(path),{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)});const j=await r.json();if(!r.ok||!j.ok)throw Error(j.error||'Ошибка HTTP '+r.status);return j}function setSigned(on){$('phone_step').classList.toggle('hidden',on);$('code_step').classList.add('hidden');$('signed').classList.toggle('hidden',!on)}$('send').onclick=async()=>{const b=$('send');b.disabled=true;show('result','Запрашиваю SMS-код…');try{const d=await post('auth/start',{phone:$('phone').value});flowId=d.flow_id;$('phone_step').classList.add('hidden');$('code_step').classList.remove('hidden');show('result','Код отправлен. Введи четыре цифры.','ok')}catch(e){show('result',e.message,'error')}finally{b.disabled=false}};$('verify').onclick=async()=>{const b=$('verify');b.disabled=true;show('result','Проверяю код…');try{await post('auth/verify',{flow_id:flowId,code:$('code').value});show('result','Вход выполнен.','ok');setSigned(true)}catch(e){show('result',e.message,'error')}finally{b.disabled=false}};$('logout').onclick=async()=>{try{await post('auth/logout');setSigned(false);show('result','Аккаунт отключён.')}catch(e){show('result',e.message,'error')}};$('refresh').onclick=refresh;async function refresh(){try{const r=await fetch(url('healthz'));const d=await r.json();$('summary').textContent=d.signed_in?'X5 ID подключён.':'X5 ID пока не подключён.';setSigned(d.signed_in)}catch(e){show('summary','Статус недоступен: '+e.message,'error')}}setSigned(document.body.dataset.signedIn==='true');refresh();
+const $ = id => document.getElementById(id);
+let flowId = null;
+let signedIn = document.body.dataset.signedIn === 'true';
+
+function url(path) {
+    return location.pathname.replace(/\/+$/, '') + '/' + path;
+}
+
+function show(id, text, kind = '') {
+    const element = $(id);
+    element.textContent = text;
+    element.className = 'status ' + kind;
+    element.hidden = !text;
+}
+
+async function post(path, data = {}) {
+    const response = await fetch(url(path), {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify(data)
+    });
+    const result = await response.json();
+    if (!response.ok || !result.ok) {
+        throw new Error(result.error || 'Ошибка HTTP ' + response.status);
+    }
+    return result;
+}
+
+function renderLogin() {
+    $('phone_step').classList.toggle('hidden', signedIn || Boolean(flowId));
+    $('code_step').classList.toggle('hidden', signedIn || !flowId);
+    $('signed').classList.toggle('hidden', !signedIn);
+    show('summary', signedIn ? 'X5 ID подключён.' : 'X5 ID пока не подключён.');
+}
+
+$('send').onclick = async () => {
+    $('send').disabled = true;
+    show('result', 'Запрашиваю SMS-код…');
+    try {
+        const result = await post('auth/start', {phone: $('phone').value});
+        flowId = result.flow_id;
+        renderLogin();
+        $('code').focus();
+        show('result', 'Введи четыре цифры из SMS.', 'ok');
+    } catch (error) {
+        show('result', error.message, 'error');
+    } finally {
+        $('send').disabled = false;
+    }
+};
+
+$('verify').onclick = async () => {
+    $('verify').disabled = true;
+    $('restart_login').disabled = true;
+    show('result', 'Проверяю код…');
+    try {
+        await post('auth/verify', {flow_id: flowId, code: $('code').value});
+        flowId = null;
+        signedIn = true;
+        renderLogin();
+        show('result', '');
+    } catch (error) {
+        show('result', error.message, 'error');
+    } finally {
+        $('code').value = '';
+        $('verify').disabled = false;
+        $('restart_login').disabled = false;
+    }
+};
+
+$('restart_login').onclick = () => {
+    flowId = null;
+    $('code').value = '';
+    renderLogin();
+    show('result', '');
+    $('phone').focus();
+};
+
+$('logout').onclick = async () => {
+    try {
+        await post('auth/logout');
+        signedIn = false;
+        renderLogin();
+        show('result', 'Аккаунт отключён.');
+    } catch (error) {
+        show('result', error.message, 'error');
+    }
+};
+
+$('refresh').onclick = async () => {
+    try {
+        const response = await fetch(url('healthz'));
+        const status = await response.json();
+        if (!response.ok || !status.ok) throw new Error('HTTP ' + response.status);
+        signedIn = status.signed_in;
+        if (signedIn) flowId = null;
+        renderLogin();
+    } catch (error) {
+        show('summary', 'Статус недоступен: ' + error.message, 'error');
+    }
+};
+
+renderLogin();
 </script></body></html>
