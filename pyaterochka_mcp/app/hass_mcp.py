@@ -8,7 +8,7 @@ from mcp.server.fastmcp import Context, FastMCP
 from mcp.server.transport_security import TransportSecuritySettings
 from pyaterochka_mcp import server
 
-HA_PATH = "/ha/mcp"
+HA_PATH = "/api/mcp"
 HA_USER_META = "io.home-assistant/user_id"
 
 

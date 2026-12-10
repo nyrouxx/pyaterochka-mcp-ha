@@ -4,68 +4,35 @@ import asyncio
 import json
 import logging
 import os
-import secrets
 import subprocess
 import tempfile
 from contextlib import asynccontextmanager, suppress
 from pathlib import Path
 
 import uvicorn
+import websockets
 from starlette.applications import Starlette
 from starlette.requests import Request
 from starlette.responses import HTMLResponse, JSONResponse
-from starlette.routing import Route
+from starlette.routing import Mount, Route, WebSocketRoute
+from starlette.staticfiles import StaticFiles
 
 from pyaterochka_mcp.config import Location, load_config, save_config
 from pyaterochka_mcp.har_import import import_har
-from pyaterochka_mcp.server import mcp
 
 from delivery_har import delivery_from_har
+from browser_runtime import BROWSER
 from ha_options import SESSION_FIELDS, apply_session_options, read_options, save_session_options
 from hass_mcp import HA_PATH, build_ha_mcp
 
 DATA = Path("/data")
-TOKEN_FILE = DATA / "mcp_bearer_token"
-HA_TOKEN_FILE = DATA / "mcp_ha_bearer_token"
 OPTIONS_FILE = DATA / "options.json"
 SESSION_OPTIONS_MARKER = DATA / "ha_session_options_enabled"
-MCP_PORT = 8765
-DISCOVERY_HOST = os.environ.get("PYATEROCHKA_MCP_DISCOVERY_HOST")
+INGRESS_PORT = int(os.environ.get("INGRESS_PORT", "8099"))
 MAX_HAR_MIB = 256
 MAX_HAR_BYTES = MAX_HAR_MIB * 1024 * 1024
 CONFIG_LOCK = asyncio.Lock()
 LOGGER = logging.getLogger("pyaterochka_mcp_ha")
-
-
-def get_token(path: Path = TOKEN_FILE) -> str:
-    DATA.mkdir(mode=0o700, parents=True, exist_ok=True)
-    if not path.exists():
-        fd = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
-        with os.fdopen(fd, "w", encoding="ascii") as file:
-            file.write(secrets.token_urlsafe(40))
-    return path.read_text(encoding="ascii").strip()
-
-
-async def auth_middleware(scope, receive, send):
-    path = scope.get("path", "").rstrip("/")
-    if scope["type"] == "http" and path in ("/mcp", HA_PATH):
-        headers = dict(scope.get("headers", []))
-        supplied = headers.get(b"authorization", b"")
-        token_path = HA_TOKEN_FILE if path == HA_PATH else TOKEN_FILE
-        expected = ("Bearer " + get_token(token_path)).encode("ascii")
-        if not secrets.compare_digest(supplied, expected):
-            body = b'{"error":"unauthorized"}'
-            await send({
-                "type": "http.response.start",
-                "status": 401,
-                "headers": [
-                    (b"content-type", b"application/json"),
-                    (b"content-length", str(len(body)).encode()),
-                ],
-            })
-            await send({"type": "http.response.body", "body": body})
-            return
-    await app(scope, receive, send)
 
 
 def _safe_config_summary() -> dict[str, object]:
@@ -109,7 +76,54 @@ async def panel(_: Request):
     page = page.replace("__CONFIGURED__", "true" if summary["configured"] else "false")
     page = page.replace("__DELIVERY_CONFIGURED__", "true" if summary["delivery_configured"] else "false")
     page = page.replace("__MAX_HAR_MIB__", str(MAX_HAR_MIB))
+    page = page.replace("__BROWSER_RUNNING__", "true" if BROWSER.running else "false")
     return HTMLResponse(page)
+
+
+async def browser_status(_: Request):
+    return JSONResponse(await BROWSER.status())
+
+
+async def browser_start(_: Request):
+    try:
+        return JSONResponse({"ok": True, **await BROWSER.start()})
+    except Exception as exc:  # noqa: BLE001
+        LOGGER.exception("Не удалось запустить браузер входа")
+        return JSONResponse({"ok": False, "error": f"Не удалось запустить браузер ({type(exc).__name__}). Проверь журнал аддона."}, status_code=500)
+
+
+async def browser_stop(_: Request):
+    return JSONResponse({"ok": True, **await BROWSER.stop()})
+
+
+async def browser_socket(websocket):
+    await websocket.accept()
+    try:
+        async with websockets.connect("ws://127.0.0.1:6080/websockify", max_size=None) as backend:
+            async def client_to_backend():
+                while True:
+                    message = await websocket.receive()
+                    if message["type"] == "websocket.disconnect":
+                        break
+                    data = message.get("text") if message.get("text") is not None else message.get("bytes")
+                    if data is not None:
+                        await backend.send(data)
+
+            async def backend_to_client():
+                async for data in backend:
+                    if isinstance(data, bytes):
+                        await websocket.send_bytes(data)
+                    else:
+                        await websocket.send_text(data)
+
+            tasks = [asyncio.create_task(client_to_backend()), asyncio.create_task(backend_to_client())]
+            done, pending = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
+            for task in pending:
+                task.cancel()
+            await asyncio.gather(*done, *pending, return_exceptions=True)
+    except Exception:  # noqa: BLE001
+        with suppress(Exception):
+            await websocket.close(code=1011)
 
 
 async def import_har_upload(request: Request):
@@ -194,20 +208,9 @@ async def health(_: Request):
     return JSONResponse({"ok": True, **_safe_config_summary()})
 
 
-async def announce_ha_mcp(host: str) -> None:
-    config = json.dumps({
-        "url": f"http://{host}:{MCP_PORT}{HA_PATH}",
-        "token": get_token(HA_TOKEN_FILE),
-    }).encode()
+async def announce_ha_mcp() -> None:
+    config = json.dumps({"url": f"http://127.0.0.1:{INGRESS_PORT}{HA_PATH}"}).encode()
     while True:
-        try:
-            _, connection = await asyncio.open_connection("127.0.0.1", MCP_PORT)
-            connection.close()
-            await connection.wait_closed()
-        except OSError:
-            await asyncio.sleep(1)
-            continue
-
         process = await asyncio.create_subprocess_exec(
             "/app/discover.sh",
             stdin=asyncio.subprocess.PIPE,
@@ -232,39 +235,41 @@ async def announce_ha_mcp(host: str) -> None:
 
 @asynccontextmanager
 async def lifespan(_: Starlette):
-    ingress_config = uvicorn.Config(ingress_app, host="0.0.0.0", port=8099, log_level="warning")
-    ingress_server = uvicorn.Server(ingress_config)
-    ingress_task = asyncio.create_task(ingress_server.serve())
-    discovery_task = asyncio.create_task(announce_ha_mcp(DISCOVERY_HOST)) if DISCOVERY_HOST else None
+    discovery_task = asyncio.create_task(announce_ha_mcp())
     try:
-        async with (
-            mcp_app.router.lifespan_context(mcp_app),
-            ha_app.router.lifespan_context(ha_app),
-        ):
+        load_session_options()
+        config = load_config()
+        if config.transport == "chrome":
+            try:
+                await BROWSER.start()
+            except Exception:
+                LOGGER.exception("Не удалось восстановить браузерную сессию; используйте панель аддона для входа.")
+        async with ha_app.router.lifespan_context(ha_app):
             yield
     finally:
+        await BROWSER.stop(switch_to_http=False)
         if discovery_task:
             discovery_task.cancel()
             with suppress(asyncio.CancelledError):
                 await discovery_task
-        ingress_server.should_exit = True
-        await ingress_task
 
 
-mcp_app = mcp.streamable_http_app()
-ha_app = build_ha_mcp(DATA / "options.json", DISCOVERY_HOST or "127.0.0.1", MCP_PORT).streamable_http_app()
-app = Starlette(routes=[*mcp_app.routes, *ha_app.routes], lifespan=lifespan)
-ingress_app = Starlette(routes=[
+ha_app = build_ha_mcp(DATA / "options.json", "127.0.0.1", INGRESS_PORT).streamable_http_app()
+app = Starlette(routes=[
+    *ha_app.routes,
     Route("/", panel),
     Route("/import-har", import_har_upload, methods=["POST"]),
     Route("/healthz", health),
-])
+    Route("/browser/status", browser_status),
+    Route("/browser/start", browser_start, methods=["POST"]),
+    Route("/browser/stop", browser_stop, methods=["POST"]),
+    WebSocketRoute("/vnc/websockify", browser_socket),
+    Mount("/vnc", app=StaticFiles(directory="/usr/share/novnc", html=True), name="novnc"),
+], lifespan=lifespan)
 
 if __name__ == "__main__":
     try:
         load_session_options()
     except (OSError, ValueError, subprocess.SubprocessError) as error:
         LOGGER.error("Не удалось применить конфигурацию аддона (%s).", type(error).__name__)
-    get_token()
-    get_token(HA_TOKEN_FILE)
-    uvicorn.run(auth_middleware, host="0.0.0.0", port=MCP_PORT, lifespan="on")
+    uvicorn.run(app, host="0.0.0.0", port=INGRESS_PORT, lifespan="on")

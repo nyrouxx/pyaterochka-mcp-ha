@@ -14,11 +14,16 @@ h2{font-size:21px;margin:0 0 6px}.sub{color:var(--muted);margin:0 0 18px}.steps{
 .status{border-radius:10px;padding:13px 15px;margin-top:14px;background:#f1f5f2;color:#435249;white-space:pre-wrap;overflow-wrap:anywhere}.status:empty{display:none}.status.ok{background:#eaf6ed;color:#205d34}.status.error{background:#fff0ee;color:#8e2222}.status.busy{background:#fff8e7;color:#705000}.progress{height:6px;background:#e6ece7;border-radius:8px;overflow:hidden;margin-top:12px}.progress>i{display:block;height:100%;width:0;background:var(--green);transition:width .15s}.progress.indeterminate>i{width:35%;animation:slide 1.1s ease-in-out infinite alternate}@keyframes slide{to{transform:translateX(185%)}}
 .hint{color:var(--muted);font-size:13px;margin:4px 0}
 .note{font-size:13px;color:var(--muted);margin-top:16px}
+.browser{width:100%;height:min(68vh,720px);min-height:440px;border:1px solid var(--line);border-radius:12px;background:#111;margin-top:14px}
 @media(max-width:620px){.wrap{width:calc(100% - 20px);margin:16px auto 36px}.card{padding:17px;border-radius:13px}.btn{width:100%}.actions{gap:6px}}
 </style></head>
-<body data-configured="__CONFIGURED__" data-delivery-configured="__DELIVERY_CONFIGURED__"><main class="wrap">
-<header class="hero"><div class="eyebrow">Home Assistant</div><h1>MCP Пятёрочки</h1><p class="lead">Подключи аккаунт Пятёрочки к MCP. Самый простой способ — импортировать HAR из обычного браузера. Файл обрабатывается внутри Home Assistant.</p></header>
-<section class="card"><h2>1. Импорт HAR</h2><p class="sub">Аддон заполняет сессию, магазин и адрес доставки по запросам из Chrome.</p>
+<body data-configured="__CONFIGURED__" data-delivery-configured="__DELIVERY_CONFIGURED__" data-browser-running="__BROWSER_RUNNING__"><main class="wrap">
+<header class="hero"><div class="eyebrow">Home Assistant</div><h1>MCP Пятёрочки</h1><p class="lead">Войди в аккаунт Пятёрочки через браузер аддона или импортируй HAR. Настройки сессии сохраняются внутри Home Assistant.</p></header>
+<section class="card"><h2>1. Вход через браузер</h2><p class="sub">Открой сайт в изолированном Chromium, войди по телефону и SMS, затем выбери адрес доставки. Для распознавания координат и магазина добавь один товар в корзину и удали его. Браузер остаётся внутри Ingress Home Assistant; отдельный порт наружу не открывается.</p>
+<div class="actions"><button class="btn" id="browser_start" type="button">Открыть браузер Пятёрочки</button><button class="btn secondary" id="browser_stop" type="button">Сохранить сессию и закрыть</button></div>
+<div id="browser_result" class="status" role="status" aria-live="polite"></div><iframe id="browser_frame" class="browser" title="Вход в Пятёрочку через браузер" hidden></iframe>
+<p class="hint">После входа оставь вкладку открытой. Аддон будет брать актуальные cookies и заголовки из браузера.</p></section>
+<section class="card"><h2>2. Импорт HAR</h2><p class="sub">Запасной способ: аддон заполнит сессию, магазин и адрес доставки по запросам из Chrome.</p>
 <ol class="steps"><li>Войди на <b>5ka.ru</b> в Chrome.</li><li>Открой DevTools → Network и включи <b>Preserve log</b>.</li><li>Выбери адрес доставки и открой корзину. Если она пустая, добавь один товар, открой корзину и удали его.</li><li>Сохрани запросы через <b>Export HAR (with sensitive data)</b>.</li></ol>
 <label class="drop" id="dropzone"><input id="har" type="file" accept=".har,application/json"><span><strong>Нажми, чтобы выбрать HAR-файл</strong><span class="filename" id="filename">Файл ещё не выбран</span></span></label>
 <div class="actions"><button class="btn" id="import_button" type="button">Загрузить и импортировать</button><span class="hint">HAR до __MAX_HAR_MIB__ МиБ</span></div>
@@ -26,7 +31,7 @@ h2{font-size:21px;margin:0 0 6px}.sub{color:var(--muted);margin:0 0 18px}.steps{
 <div id="delivery_result" class="status" role="status" aria-live="polite"></div>
 <p class="hint">Ручные поля находятся на вкладке «Конфигурация» аддона.</p>
 <p class="note">HAR содержит секреты сессии. Он передаётся только этому аддону и удаляется после обработки. Не отправляй его в чат.</p></section>
-<section class="card"><h2>2. Подключение к Home Assistant</h2><p class="sub">Подтверди обнаруженную Пятёрочку в «Настройки → Устройства и службы». Доступ к корзине задаётся в конфигурации аддона в поле «Пользователи с доступом к корзине».</p>
+<section class="card"><h2>3. Подключение к Home Assistant</h2><p class="sub">Подтверди обнаруженную Пятёрочку в «Настройки → Устройства и службы». Доступ к корзине задаётся в конфигурации аддона в поле «Пользователи с доступом к корзине».</p>
 <div id="summary" class="status" role="status" aria-live="polite"></div><button id="refresh_status" class="btn secondary" type="button">Обновить статус</button></section>
 <p class="note">Пятёрочка иногда блокирует прямые HTTP-запросы. В таком случае импорт HAR может пройти, а вызовы получат ошибку 403.</p>
 </main><script>
@@ -78,7 +83,11 @@ $('import_button').addEventListener('click', async () => {
 });
 async function refreshStatus(){try{const response=await fetch(apiUrl('healthz'));const data=await response.json();$('summary').textContent=data.configured?'Настроено. Заголовки: '+data.headers.join(', ')+'; cookies: '+(data.cookie_names.join(', ')||'нет'):'Пока не настроено.';showDeliveryStatus(data.delivery_configured, data.configured);}catch(error){$('summary').textContent='Не удалось получить статус: '+error.message;}}
 $('refresh_status').addEventListener('click',refreshStatus);
+function showBrowser(){const frame=$('browser_frame');const socket=new URL(apiUrl('vnc/websockify'),window.location.href);socket.protocol=socket.protocol==='https:'?'wss:':'ws:';frame.src=apiUrl('vnc/vnc.html')+'?autoconnect=1&resize=remote&path='+encodeURIComponent(socket.pathname);frame.hidden=false;}
+async function browserAction(action){const button=$('browser_'+action);button.disabled=true;status('browser_result',action==='start'?'Запускаю браузер…':'Сохраняю сессию и закрываю браузер…','busy');try{const response=await fetch(apiUrl('browser/'+action),{method:'POST'});const data=await response.json();if(!response.ok||!data.ok)throw new Error(data.error||'Ошибка браузера');status('browser_result',action==='start'?'Браузер запущен. Войди в аккаунт и выбери адрес доставки. Cookies: '+data.cookie_count+'; заголовки: '+(data.header_names.join(', ')||'ожидаются после входа'):'Сессия сохранена. Cookies: '+data.cookie_count+'; заголовки: '+data.header_names.join(', '), 'ok');if(action==='start')showBrowser();else $('browser_frame').hidden=true;}catch(error){status('browser_result',error.message||String(error),'error');}finally{button.disabled=false;}}
+$('browser_start').addEventListener('click',()=>browserAction('start'));$('browser_stop').addEventListener('click',()=>browserAction('stop'));
 const configured = document.body.dataset.configured === 'true';
 status('summary', configured ? 'Настроено.' : 'Пока не настроено. Сначала импортируй HAR.', configured ? 'ok' : '');
 showDeliveryStatus(document.body.dataset.deliveryConfigured === 'true', configured);
+if(document.body.dataset.browserRunning==='true'){showBrowser();status('browser_result','Браузер уже запущен. Продолжи вход в открытом окне.','ok');}
 </script></body></html>
