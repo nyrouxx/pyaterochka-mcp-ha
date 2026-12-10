@@ -1,5 +1,5 @@
 name: MCP Пятёрочки
-version: 0.1.8
+version: 0.1.9
 slug: pyaterochka_mcp
 description: Каталог и корзина Пятёрочки через MCP для Home Assistant
 url: https://github.com/nyrouxx/pyaterochka-mcp-ha
@@ -16,10 +16,8 @@ panel_icon: mdi:cart
 panel_title: MCP Пятёрочки
 discovery:
   - mcp
-ports:
-  8765/tcp: 8765
-ports_description:
-  8765/tcp: MCP по Streamable HTTP (требуется токен доступа)
+# Ignore port mappings saved by earlier versions.
+ports: {}
 map:
   - addon_config:rw
 options:
