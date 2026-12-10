@@ -1,0 +1,104 @@
+"""Configure an X5 ID account from Devices & Services."""
+
+from __future__ import annotations
+
+from uuid import uuid4
+
+import probatio as vol
+from homeassistant import config_entries
+from homeassistant.core import callback
+from homeassistant.helpers.selector import TextSelector, TextSelectorConfig, TextSelectorType
+
+from .auth import LoginError, PhoneLogin, credential_store
+from .const import CONF_STORAGE_ID, DOMAIN, NAME
+
+PHONE_SCHEMA = vol.Schema({
+    vol.Required("phone"): TextSelector(TextSelectorConfig(type=TextSelectorType.TEL)),
+})
+CODE_SCHEMA = vol.Schema({
+    vol.Required("code"): TextSelector(TextSelectorConfig(
+        type=TextSelectorType.PASSWORD, autocomplete="one-time-code",
+    )),
+})
+
+
+class PyaterochkaConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
+    """Set up or reauthorize the account bound to the shared cart."""
+
+    VERSION = 1
+    _login: PhoneLogin | None = None
+
+    async def async_step_user(self, user_input=None):
+        """Allow a single configured account."""
+        await self.async_set_unique_id(DOMAIN)
+        self._abort_if_unique_id_configured()
+        return await self.async_step_phone(user_input)
+
+    async def async_step_reauth(self, entry_data):
+        """Ask for a fresh X5 ID sign-in."""
+        return await self.async_step_phone()
+
+    async def async_step_phone(self, user_input=None):
+        """Request a code after the user enters their number."""
+        if user_input is None:
+            return self.async_show_form(step_id="phone", data_schema=PHONE_SCHEMA)
+
+        await self._close_login()
+        self._login = PhoneLogin()
+        try:
+            await self._login.start(user_input["phone"])
+        except LoginError as error:
+            await self._close_login()
+            return self._phone_error(error)
+        except BaseException:
+            await self._close_login()
+            raise
+        return await self.async_step_code()
+
+    async def async_step_code(self, user_input=None):
+        """Exchange the SMS code for OAuth tokens."""
+        if self._login is None:
+            return await self.async_step_phone()
+        if user_input is None:
+            return self.async_show_form(step_id="code", data_schema=CODE_SCHEMA)
+
+        try:
+            tokens = await self._login.verify(user_input["code"])
+        except LoginError as error:
+            if error.retry_code:
+                return self.async_show_form(step_id="code", data_schema=CODE_SCHEMA, errors={"code": error.key})
+            await self._close_login()
+            return self._phone_error(error)
+        except BaseException:
+            await self._close_login()
+            raise
+        await self._close_login()
+
+        if self.context.get("source") == config_entries.SOURCE_REAUTH:
+            entry = self._get_reauth_entry()
+            await credential_store(self.hass, entry.data[CONF_STORAGE_ID]).async_save(tokens)
+            return self.async_update_reload_and_abort(entry)
+
+        self._abort_if_unique_id_configured()
+        storage_id = uuid4().hex
+        await credential_store(self.hass, storage_id).async_save(tokens)
+        return self.async_create_entry(title=NAME, data={CONF_STORAGE_ID: storage_id})
+
+    def _phone_error(self, error: LoginError):
+        return self.async_show_form(
+            step_id="phone",
+            data_schema=PHONE_SCHEMA,
+            errors={"phone" if error.key == "invalid_phone" else "base": error.key},
+            description_placeholders={"detail": error.detail} if error.key == "x5_error" else None,
+        )
+
+    async def _close_login(self) -> None:
+        if self._login is not None:
+            login, self._login = self._login, None
+            await login.close()
+
+    @callback
+    def async_remove(self) -> None:
+        """Close the session when the user cancels the setup dialog."""
+        if self._login is not None:
+            self.hass.async_create_task(self._close_login())

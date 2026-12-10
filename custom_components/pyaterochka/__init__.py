@@ -1,0 +1,46 @@
+"""Pyaterochka shopping for Home Assistant."""
+
+from typing import Any
+
+from homeassistant.config_entries import ConfigEntry
+from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import ConfigEntryAuthFailed
+from homeassistant.helpers.aiohttp_client import async_get_clientsession
+from homeassistant.helpers.httpx_client import get_async_client
+from homeassistant.helpers.llm import async_register_api
+from homeassistant.helpers.storage import Store
+
+from .auth import AccountSession, credential_store
+from .config import Config
+from .const import CONF_STORAGE_ID, DOMAIN
+from .llm import PyaterochkaAPI
+from .shopping import Shopping
+
+
+def _shopping_store(hass: HomeAssistant, storage_id: str) -> Store[dict[str, Any]]:
+    return Store(hass, 1, f"{DOMAIN}.{storage_id}.shopping", private=True, atomic_writes=True)
+
+
+async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
+    """Register the account's tools for Home Assistant's MCP server."""
+    storage_id = entry.data[CONF_STORAGE_ID]
+    credentials = credential_store(hass, storage_id)
+    tokens = await credentials.async_load()
+    if not tokens or not tokens.get("refresh_token"):
+        raise ConfigEntryAuthFailed("X5 ID sign-in required")
+    store = _shopping_store(hass, storage_id)
+    config = Config.from_dict(await store.async_load())
+    session = AccountSession(hass, entry, credentials, tokens, async_get_clientsession(hass))
+    shopping = Shopping(config, session, store, get_async_client(hass))
+    entry.async_on_unload(async_register_api(hass, PyaterochkaAPI(hass, shopping)))
+
+
+async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
+    """Let Home Assistant unregister the API via the entry cleanup callback."""
+
+
+async def async_remove_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
+    """Remove the local credentials and delivery profiles for the deleted entry."""
+    storage_id = entry.data[CONF_STORAGE_ID]
+    await credential_store(hass, storage_id).async_remove()
+    await _shopping_store(hass, storage_id).async_remove()

@@ -1,0 +1,32 @@
+{
+  "config": {
+    "step": {
+      "phone": {
+        "title": "Sign in to X5 ID",
+        "description": "Enter the mobile number for your Pyaterochka account.",
+        "data": {"phone": "Phone number"}
+      },
+      "code": {
+        "title": "Confirm sign-in",
+        "description": "Enter the four-digit code from X5 ID. To request a new code, start sign-in again.",
+        "data": {"code": "SMS code"}
+      }
+    },
+    "error": {
+      "invalid_phone": "Enter a Russian mobile number, for example +7 900 123-45-67.",
+      "cannot_connect": "Could not reach X5 ID. Try again later.",
+      "invalid_code_format": "Enter four digits.",
+      "invalid_code": "X5 ID did not accept the code. Check it and try again.",
+      "expired": "The sign-in session expired. Request a new code.",
+      "other_method": "X5 ID offered a different confirmation method. SMS is unavailable for this attempt.",
+      "rate_limited": "X5 ID is limiting attempts. Try again later.",
+      "unexpected_response": "X5 ID returned an unexpected response. Start sign-in again.",
+      "x5_error": "X5 ID did not complete sign-in ({detail})."
+    },
+    "abort": {
+      "already_configured": "A Pyaterochka account is already configured.",
+      "already_in_progress": "Pyaterochka account setup is already in progress.",
+      "reauth_successful": "X5 ID sign-in renewed."
+    }
+  }
+}
