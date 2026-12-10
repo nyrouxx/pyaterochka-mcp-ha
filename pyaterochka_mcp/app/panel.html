@@ -12,31 +12,21 @@ h2{font-size:21px;margin:0 0 6px}.sub{color:var(--muted);margin:0 0 18px}.steps{
 .drop:hover,.drop.drag{border-color:var(--green);background:#eff8f1}.drop input{position:absolute;inset:0;width:100%;height:100%;opacity:0;cursor:pointer}.drop strong{display:block;color:var(--green-dark);font-size:17px}.filename{display:block;max-width:100%;overflow-wrap:anywhere;color:var(--muted);margin-top:5px}
 .actions{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-top:14px}.btn{border:0;border-radius:9px;padding:11px 17px;background:var(--green);color:white;font:650 15px system-ui;cursor:pointer}.btn:hover{background:var(--green-dark)}.btn:disabled{opacity:.55;cursor:wait}.btn.secondary{background:#edf3ee;color:var(--green-dark);border:1px solid var(--line)}
 .status{border-radius:10px;padding:13px 15px;margin-top:14px;background:#f1f5f2;color:#435249;white-space:pre-wrap;overflow-wrap:anywhere}.status:empty{display:none}.status.ok{background:#eaf6ed;color:#205d34}.status.error{background:#fff0ee;color:#8e2222}.status.busy{background:#fff8e7;color:#705000}.progress{height:6px;background:#e6ece7;border-radius:8px;overflow:hidden;margin-top:12px}.progress>i{display:block;height:100%;width:0;background:var(--green);transition:width .15s}.progress.indeterminate>i{width:35%;animation:slide 1.1s ease-in-out infinite alternate}@keyframes slide{to{transform:translateX(185%)}}
-.formgrid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0 16px}.field{display:block;margin:10px 0}.field span{display:block;font-size:14px;font-weight:650;margin-bottom:5px}.field input{width:100%;border:1px solid #cbd7ce;border-radius:8px;padding:10px 11px;font:15px system-ui;background:white}.field input:focus{outline:2px solid #95c7a6;border-color:var(--green)}.hint{color:var(--muted);font-size:13px;margin:4px 0}
+.hint{color:var(--muted);font-size:13px;margin:4px 0}
 .note{font-size:13px;color:var(--muted);margin-top:16px}
-@media(max-width:620px){.wrap{width:calc(100% - 20px);margin:16px auto 36px}.card{padding:17px;border-radius:13px}.formgrid{grid-template-columns:1fr}.btn{width:100%}.actions{gap:6px}}
+@media(max-width:620px){.wrap{width:calc(100% - 20px);margin:16px auto 36px}.card{padding:17px;border-radius:13px}.btn{width:100%}.actions{gap:6px}}
 </style></head>
 <body data-configured="__CONFIGURED__" data-delivery-configured="__DELIVERY_CONFIGURED__"><main class="wrap">
 <header class="hero"><div class="eyebrow">Home Assistant</div><h1>MCP Пятёрочки</h1><p class="lead">Подключи аккаунт Пятёрочки к MCP. Самый простой способ — импортировать HAR из обычного браузера. Файл обрабатывается внутри Home Assistant.</p></header>
-<section class="card"><h2>1. Импорт HAR</h2><p class="sub">Один файл содержит сессию, магазин и нужные API-маршруты.</p>
-<ol class="steps"><li>Войди на <b>5ka.ru</b> в Chrome и выбери адрес доставки.</li><li>Открой DevTools → Network, включи <b>Preserve log</b>.</li><li>Добавь товар в корзину, открой её и удали товар. Не оформляй заказ.</li><li>Сохрани запросы через <b>Save all as HAR with content</b>.</li></ol>
+<section class="card"><h2>1. Импорт HAR</h2><p class="sub">Аддон заполняет сессию, магазин и адрес доставки по запросам из Chrome.</p>
+<ol class="steps"><li>Войди на <b>5ka.ru</b> в Chrome.</li><li>Открой DevTools → Network и включи <b>Preserve log</b>.</li><li>Выбери адрес доставки и открой корзину. Если она пустая, добавь один товар, открой корзину и удали его.</li><li>Сохрани запросы через <b>Export HAR (with sensitive data)</b>.</li></ol>
 <label class="drop" id="dropzone"><input id="har" type="file" accept=".har,application/json"><span><strong>Нажми, чтобы выбрать HAR-файл</strong><span class="filename" id="filename">Файл ещё не выбран</span></span></label>
 <div class="actions"><button class="btn" id="import_button" type="button">Загрузить и импортировать</button><span class="hint">HAR до __MAX_HAR_MIB__ МиБ</span></div>
 <div id="progress" class="progress" hidden><i></i></div><div id="har_result" class="status" role="status" aria-live="polite">Выбери файл, затем нажми «Загрузить и импортировать».</div>
+<div id="delivery_result" class="status" role="status" aria-live="polite"></div>
+<p class="hint">Ручные поля находятся на вкладке «Конфигурация» аддона.</p>
 <p class="note">HAR содержит секреты сессии. Он передаётся только этому аддону и удаляется после обработки. Не отправляй его в чат.</p></section>
-<details class="card"><summary><b>Ручная настройка</b> <span class="hint">— если импорт HAR не подходит</span></summary>
-<p class="sub" style="margin-top:14px">Значения нужно скопировать из заголовков запросов 5ka.ru в DevTools → Network. JSON вводить не нужно.</p>
-<form id="manual"><label class="field"><span>ID магазина (store_id)</span><input name="store_id" required autocomplete="off" placeholder="ID выбранного магазина"></label>
-<div class="formgrid"><label class="field"><span>x-app-version</span><input name="x_app_version" autocomplete="off"></label><label class="field"><span>x-platform</span><input name="x_platform" autocomplete="off"></label>
-<label class="field"><span>x-authorization</span><input name="x_authorization" type="password" autocomplete="new-password"></label><label class="field"><span>x-session-id</span><input name="x_session_id" type="password" autocomplete="new-password"></label>
-<label class="field"><span>x-device-id</span><input name="x_device_id" autocomplete="off"></label><label class="field"><span>Cookie (необязательно)</span><input name="cookie" type="password" autocomplete="new-password" placeholder="Вставь строку Cookie целиком"></label></div>
-<div class="actions"><button class="btn" id="manual_button" type="submit">Сохранить настройки</button></div></form>
-<div id="manual_result" class="status" role="status" aria-live="polite">Для авторизации заполни x-authorization, x-session-id или Cookie.</div></details>
-<section class="card"><h2>2. Адрес доставки</h2><p class="sub">Укажи адрес из Пятёрочки. Сохранение обновит адрес открытой корзины.</p>
-<form id="delivery"><label class="field"><span>Город, улица и номер дома</span><input name="address" autocomplete="street-address" required minlength="3" maxlength="500"></label>
-<div class="actions"><button class="btn" id="delivery_button" type="submit">Сохранить адрес</button></div></form>
-<div id="delivery_result" class="status" role="status" aria-live="polite"></div></section>
-<section class="card"><h2>3. Подключение к Home Assistant</h2><p class="sub">Подтверди обнаруженную Пятёрочку в «Настройки → Устройства и службы». Доступ к корзине задаётся в конфигурации аддона в поле «Пользователи с доступом к корзине».</p>
+<section class="card"><h2>2. Подключение к Home Assistant</h2><p class="sub">Подтверди обнаруженную Пятёрочку в «Настройки → Устройства и службы». Доступ к корзине задаётся в конфигурации аддона в поле «Пользователи с доступом к корзине».</p>
 <div id="summary" class="status" role="status" aria-live="polite"></div><button id="refresh_status" class="btn secondary" type="button">Обновить статус</button></section>
 <p class="note">Пятёрочка иногда блокирует прямые HTTP-запросы. В таком случае импорт HAR может пройти, а вызовы получат ошибку 403.</p>
 </main><script>
@@ -44,8 +34,13 @@ const $=id=>document.getElementById(id);const newline=String.fromCharCode(10);
 const maxHarMiB = __MAX_HAR_MIB__;
 function apiUrl(name){const base=window.location.pathname.replace(/\/+$/,'');return base+'/'+name;}
 function status(id,text,kind=''){const el=$(id);el.textContent=text;el.className='status '+kind;}
-function showDeliveryStatus(configured) {
-  status('delivery_result', configured ? 'Адрес доставки сохранён.' : 'Укажи адрес доставки для работы с корзиной.', configured ? 'ok' : '');
+function showDeliveryStatus(configured, hasSession) {
+  if (configured) {
+    status('delivery_result', 'Адрес доставки сохранён.', 'ok');
+  } else {
+    const hint = 'Запиши выбор адреса и открытие корзины на 5ka.ru, затем импортируй HAR ещё раз.';
+    status('delivery_result', hasSession ? hint : '');
+  }
 }
 function describeError(data,code){let message=data&&data.error?data.error:'Ошибка HTTP '+code;const details=[];if(data&&data.observed_5ka_api_calls!==undefined)details.push('Запросов 5ka.ru: '+data.observed_5ka_api_calls);if(data&&data.captured_header_names)details.push('Найденные заголовки: '+(data.captured_header_names.join(', ')||'нет'));if(data&&data.captured_cookie_names)details.push('Найденные cookies: '+(data.captured_cookie_names.join(', ')||'нет'));return message+(details.length?newline+newline+details.join(newline):'');}
 function showImportResult(data){const text=[data.message||'HAR обработан.','Найдено API-запросов: '+data.observed_5ka_api_calls,'ID магазина: '+(data.store_id||'не найден'),'Заголовки: '+(data.captured_header_names.join(', ')||'не найдены'),'Cookies: '+(data.captured_cookie_names.join(', ')||'не найдены'),'Маршруты: '+(data.configured_endpoint_names.join(', ')||'не найдены')].join(newline);status('har_result',text,data.configured?'ok':'error');$('summary').textContent=data.configured?'Данные сессии сохранены.':'Данные импортированы не полностью.';}
@@ -73,7 +68,7 @@ $('import_button').addEventListener('click', async () => {
   try {
     const data = await uploadHar(file);
     showImportResult(data);
-    showDeliveryStatus(data.delivery_configured);
+    showDeliveryStatus(data.delivery_configured, data.configured);
   } catch (error) {
     status('har_result', error.message || String(error), 'error');
   } finally {
@@ -81,26 +76,9 @@ $('import_button').addEventListener('click', async () => {
     button.disabled = false;
   }
 });
-async function postJson(path,payload){const response=await fetch(apiUrl(path),{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)});let data;try{data=await response.json();}catch(_){throw new Error('Аддон вернул нечитаемый ответ (HTTP '+response.status+').');}if(!response.ok)throw new Error(data.error||'Ошибка HTTP '+response.status);return data;}
-$('manual').addEventListener('submit',async e=>{e.preventDefault();const button=$('manual_button');button.disabled=true;status('manual_result','Сохраняю настройки…','busy');const form=Object.fromEntries(new FormData(e.target));const headers={};for(const [field,name] of [['x_app_version','x-app-version'],['x_authorization','x-authorization'],['x_device_id','x-device-id'],['x_session_id','x-session-id'],['x_platform','x-platform']])if(form[field])headers[name]=form[field];try{const data=await postJson('manual-config',{store_id:form.store_id,headers,cookie:form.cookie});status('manual_result','Сохранено. Заголовки: '+data.headers.join(', ')+'; cookies: '+(data.cookie_names.join(', ')||'нет'),'ok');$('summary').textContent='Данные сессии сохранены.';showDeliveryStatus(data.delivery_configured);}catch(error){status('manual_result',error.message||String(error),'error');}finally{button.disabled=false;}});
-$('delivery').addEventListener('submit', async event => {
-  event.preventDefault();
-  const form = event.target;
-  const button = $('delivery_button');
-  button.disabled = true;
-  status('delivery_result', 'Сохраняю адрес в Пятёрочке…', 'busy');
-  try {
-    await postJson('delivery-config', { address: new FormData(form).get('address') });
-    showDeliveryStatus(true);
-    form.reset();
-  } catch (error) {
-    status('delivery_result', error.message || String(error), 'error');
-  } finally {
-    button.disabled = false;
-  }
-});
-async function refreshStatus(){try{const response=await fetch(apiUrl('healthz'));const data=await response.json();$('summary').textContent=data.configured?'Настроено. Заголовки: '+data.headers.join(', ')+'; cookies: '+(data.cookie_names.join(', ')||'нет'):'Пока не настроено.';}catch(error){$('summary').textContent='Не удалось получить статус: '+error.message;}}
+async function refreshStatus(){try{const response=await fetch(apiUrl('healthz'));const data=await response.json();$('summary').textContent=data.configured?'Настроено. Заголовки: '+data.headers.join(', ')+'; cookies: '+(data.cookie_names.join(', ')||'нет'):'Пока не настроено.';showDeliveryStatus(data.delivery_configured, data.configured);}catch(error){$('summary').textContent='Не удалось получить статус: '+error.message;}}
 $('refresh_status').addEventListener('click',refreshStatus);
-status('summary',document.body.dataset.configured==='true'?'Настроено.':'Пока не настроено. Сначала импортируй HAR или заполни ручную форму.',document.body.dataset.configured==='true'?'ok':'');
-showDeliveryStatus(document.body.dataset.deliveryConfigured === 'true');
+const configured = document.body.dataset.configured === 'true';
+status('summary', configured ? 'Настроено.' : 'Пока не настроено. Сначала импортируй HAR.', configured ? 'ok' : '');
+showDeliveryStatus(document.body.dataset.deliveryConfigured === 'true', configured);
 </script></body></html>

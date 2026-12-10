@@ -5,32 +5,34 @@ import json
 import logging
 import os
 import secrets
+import subprocess
 import tempfile
 from contextlib import asynccontextmanager, suppress
 from pathlib import Path
 
 import uvicorn
 from starlette.applications import Starlette
-from starlette.exceptions import HTTPException
 from starlette.requests import Request
 from starlette.responses import HTMLResponse, JSONResponse
 from starlette.routing import Route
 
 from pyaterochka_mcp.config import Location, load_config, save_config
 from pyaterochka_mcp.har_import import import_har
-from pyaterochka_mcp.security import validate_identifier
-from pyaterochka_mcp.server import mcp, set_delivery_address
+from pyaterochka_mcp.server import mcp
 
+from delivery_har import delivery_from_har
+from ha_options import SESSION_FIELDS, apply_session_options, read_options, save_session_options
 from hass_mcp import HA_PATH, build_ha_mcp
 
 DATA = Path("/data")
 TOKEN_FILE = DATA / "mcp_bearer_token"
 HA_TOKEN_FILE = DATA / "mcp_ha_bearer_token"
+OPTIONS_FILE = DATA / "options.json"
+SESSION_OPTIONS_MARKER = DATA / "ha_session_options_enabled"
 MCP_PORT = 8765
 DISCOVERY_HOST = os.environ.get("PYATEROCHKA_MCP_DISCOVERY_HOST")
 MAX_HAR_MIB = 256
 MAX_HAR_BYTES = MAX_HAR_MIB * 1024 * 1024
-MAX_JSON_BYTES = 256 * 1024
 CONFIG_LOCK = asyncio.Lock()
 LOGGER = logging.getLogger("pyaterochka_mcp_ha")
 
@@ -86,6 +88,21 @@ def _has_credentials(config) -> bool:
     )
 
 
+def load_session_options() -> None:
+    options = read_options(OPTIONS_FILE)
+    if options is None:
+        return
+    config = load_config()
+    if SESSION_OPTIONS_MARKER.exists() or SESSION_FIELDS.intersection(options):
+        apply_session_options(config, options)
+        save_config(config)
+    elif _has_credentials(config):
+        save_session_options(config)
+    else:
+        return
+    SESSION_OPTIONS_MARKER.touch(mode=0o600)
+
+
 async def panel(_: Request):
     summary = _safe_config_summary()
     page = Path(__file__).with_name("panel.html").read_text(encoding="utf-8")
@@ -95,83 +112,9 @@ async def panel(_: Request):
     return HTMLResponse(page)
 
 
-async def _read_config_json(request: Request) -> dict:
-    if int(request.headers.get("content-length", "0") or 0) > MAX_JSON_BYTES:
-        raise HTTPException(413, "Конфигурация слишком большая.")
-    body = bytearray()
-    async for chunk in request.stream():
-        if len(body) + len(chunk) > MAX_JSON_BYTES:
-            raise HTTPException(413, "Конфигурация слишком большая.")
-        body.extend(chunk)
-    payload = json.loads(body)
-    if not isinstance(payload, dict):
-        raise ValueError("Ожидается JSON-объект конфигурации.")
-    return payload
-
-
-def _manual_fields(payload: dict) -> tuple[dict[str, str], dict[str, str]]:
-    raw_headers = payload.get("headers") or {}
-    if not isinstance(raw_headers, dict):
-        raise ValueError("Не удалось прочитать поля заголовков. Обнови страницу и попробуй снова.")
-    headers = {str(k).lower(): str(v)[:16_384] for k, v in raw_headers.items() if v}
-    cookie_header = str(payload.get("cookie") or "")[:32_768]
-    cookies: dict[str, str] = {}
-    for item in cookie_header.split(";"):
-        name, sep, value = item.strip().partition("=")
-        if sep and name:
-            cookies[name] = value
-    return headers, cookies
-
-
-async def manual_config(request: Request):
-    try:
-        payload = await _read_config_json(request)
-        store_id = validate_identifier(str(payload.get("store_id") or ""), field="store_id")
-        headers, cookies = _manual_fields(payload)
-        async with CONFIG_LOCK:
-            config = load_config()
-            if config.store_id != store_id:
-                config.location = Location()
-            config.store_id = store_id
-            config.transport = "http"
-            config.headers.update(headers)
-            config.cookies.update(cookies)
-            if not _has_credentials(config):
-                raise ValueError("Не хватает данных сессии. Вставь x-authorization или x-session-id из HAR; можно также вставить Cookie целиком.")
-            save_config(config)
-        return JSONResponse({"ok": True, **_safe_config_summary()})
-    except HTTPException as exc:
-        return JSONResponse({"ok": False, "error": exc.detail}, status_code=exc.status_code)
-    except ValueError as exc:
-        return JSONResponse({"ok": False, "error": str(exc)}, status_code=400)
-
-
-async def delivery_config(request: Request):
+async def import_har_upload(request: Request):
     if request.client is None or request.client.host != "172.30.32.2":
         return JSONResponse({"ok": False, "error": "Открой панель аддона через Home Assistant."}, status_code=403)
-    media_type = request.headers.get("content-type", "").partition(";")[0].strip().lower()
-    if media_type != "application/json":
-        return JSONResponse({"ok": False, "error": "Ожидается JSON."}, status_code=415)
-    try:
-        payload = await _read_config_json(request)
-        address = payload.get("address")
-        if not isinstance(address, str) or not 3 <= len(address.strip()) <= 500:
-            raise ValueError("Введи город, улицу и номер дома.")
-    except HTTPException as exc:
-        return JSONResponse({"ok": False, "error": exc.detail}, status_code=exc.status_code)
-    except ValueError:
-        return JSONResponse({"ok": False, "error": "Введи город, улицу и номер дома."}, status_code=400)
-
-    async with CONFIG_LOCK:
-        if not _has_credentials(load_config()):
-            return JSONResponse({"ok": False, "error": "Сначала сохрани данные сессии Пятёрочки."}, status_code=409)
-        result = await set_delivery_address(address.strip())
-    if not result["ok"]:
-        return JSONResponse({"ok": False, "error": f"Не удалось сохранить адрес. {result['error']}"}, status_code=422)
-    return JSONResponse({"ok": True})
-
-
-async def import_har_upload(request: Request):
     too_large = {"ok": False, "error": f"HAR превышает лимит {MAX_HAR_MIB} МиБ."}
     try:
         if int(request.headers.get("content-length", "0") or 0) > MAX_HAR_BYTES:
@@ -204,6 +147,11 @@ async def import_har_upload(request: Request):
                         "captured_header_names": report.get("captured_session_headers", []),
                         "captured_cookie_names": report.get("captured_cookie_names", []),
                     }, status_code=400)
+                delivery = await asyncio.to_thread(delivery_from_har, temp_path)
+                if delivery is not None:
+                    config.store_id, config.location = delivery
+                elif config.store_id != previous_store:
+                    config.location = Location()
                 if not config.store_id:
                     return JSONResponse({
                         "ok": False,
@@ -212,9 +160,13 @@ async def import_har_upload(request: Request):
                         "captured_header_names": report.get("captured_session_headers", []),
                         "captured_cookie_names": report.get("captured_cookie_names", []),
                     }, status_code=400)
-                if config.store_id != previous_store:
-                    config.location = Location()
+                try:
+                    await asyncio.to_thread(save_session_options, config)
+                except (OSError, subprocess.SubprocessError):
+                    LOGGER.warning("Не удалось обновить поля конфигурации через Supervisor.")
+                    return JSONResponse({"ok": False, "error": "Home Assistant не сохранил поля конфигурации аддона. Повтори импорт."}, status_code=502)
                 save_config(config)
+                SESSION_OPTIONS_MARKER.touch(mode=0o600)
         return JSONResponse({
             "ok": True,
             "configured": True,
@@ -305,12 +257,14 @@ app = Starlette(routes=[*mcp_app.routes, *ha_app.routes], lifespan=lifespan)
 ingress_app = Starlette(routes=[
     Route("/", panel),
     Route("/import-har", import_har_upload, methods=["POST"]),
-    Route("/manual-config", manual_config, methods=["POST"]),
-    Route("/delivery-config", delivery_config, methods=["POST"]),
     Route("/healthz", health),
 ])
 
 if __name__ == "__main__":
+    try:
+        load_session_options()
+    except (OSError, ValueError, subprocess.SubprocessError) as error:
+        LOGGER.error("Не удалось применить конфигурацию аддона (%s).", type(error).__name__)
     get_token()
     get_token(HA_TOKEN_FILE)
     uvicorn.run(auth_middleware, host="0.0.0.0", port=MCP_PORT, lifespan="on")
