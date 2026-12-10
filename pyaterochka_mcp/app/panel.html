@@ -21,7 +21,7 @@ h2{font-size:21px;margin:0 0 6px}.sub{color:var(--muted);margin:0 0 18px}.steps{
 <section class="card"><h2>1. Импорт HAR</h2><p class="sub">Один файл содержит сессию, магазин и нужные API-маршруты.</p>
 <ol class="steps"><li>Войди на <b>5ka.ru</b> в Chrome и выбери адрес доставки.</li><li>Открой DevTools → Network, включи <b>Preserve log</b>.</li><li>Добавь товар в корзину, открой её и удали товар. Не оформляй заказ.</li><li>Сохрани запросы через <b>Save all as HAR with content</b>.</li></ol>
 <label class="drop" id="dropzone"><input id="har" type="file" accept=".har,application/json"><span><strong>Нажми, чтобы выбрать HAR-файл</strong><span class="filename" id="filename">Файл ещё не выбран</span></span></label>
-<div class="actions"><button class="btn" id="import_button" type="button">Загрузить и импортировать</button><span class="hint">Лимит файла: 50 МиБ</span></div>
+<div class="actions"><button class="btn" id="import_button" type="button">Загрузить и импортировать</button><span class="hint">HAR до __MAX_HAR_MIB__ МиБ</span></div>
 <div id="progress" class="progress" hidden><i></i></div><div id="har_result" class="status" role="status" aria-live="polite">Выбери файл, затем нажми «Загрузить и импортировать».</div>
 <p class="note">HAR содержит секреты сессии. Он передаётся только этому аддону и удаляется после обработки. Не отправляй его в чат.</p></section>
 <details class="card"><summary><b>Ручная настройка</b> <span class="hint">— если импорт HAR не подходит</span></summary>
@@ -37,14 +37,41 @@ h2{font-size:21px;margin:0 0 6px}.sub{color:var(--muted);margin:0 0 18px}.steps{
 <p class="note">Пятёрочка иногда блокирует прямые HTTP-запросы. В таком случае импорт HAR может пройти, а вызовы получат ошибку 403.</p>
 </main><script>
 const $=id=>document.getElementById(id);const newline=String.fromCharCode(10);
+const maxHarMiB = __MAX_HAR_MIB__;
 function apiUrl(name){const base=window.location.pathname.replace(/\/+$/,'');return base+'/'+name;}
 function status(id,text,kind=''){const el=$(id);el.textContent=text;el.className='status '+kind;}
 function describeError(data,code){let message=data&&data.error?data.error:'Ошибка HTTP '+code;const details=[];if(data&&data.observed_5ka_api_calls!==undefined)details.push('Запросов 5ka.ru: '+data.observed_5ka_api_calls);if(data&&data.captured_header_names)details.push('Найденные заголовки: '+(data.captured_header_names.join(', ')||'нет'));if(data&&data.captured_cookie_names)details.push('Найденные cookies: '+(data.captured_cookie_names.join(', ')||'нет'));return message+(details.length?newline+newline+details.join(newline):'');}
 function showImportResult(data){const text=[data.message||'HAR обработан.','Найдено API-запросов: '+data.observed_5ka_api_calls,'ID магазина: '+(data.store_id||'не найден'),'Заголовки: '+(data.captured_header_names.join(', ')||'не найдены'),'Cookies: '+(data.captured_cookie_names.join(', ')||'не найдены'),'Маршруты: '+(data.configured_endpoint_names.join(', ')||'не найдены')].join(newline);status('har_result',text,data.configured?'ok':'error');$('summary').textContent=data.configured?'Данные сессии сохранены.':'Данные импортированы не полностью.';}
-function uploadHar(file){return new Promise((resolve,reject)=>{const xhr=new XMLHttpRequest();xhr.open('POST',apiUrl('import-har'));xhr.setRequestHeader('Content-Type','application/json');xhr.timeout=180000;xhr.upload.onprogress=e=>{if(e.lengthComputable){const percent=Math.round(e.loaded/e.total*100);$('progress').hidden=false;$('progress').classList.remove('indeterminate');$('progress').firstElementChild.style.width=percent+'%';status('har_result','Загружаю HAR на Home Assistant… '+percent+'%','busy');}};xhr.upload.onload=()=>{$('progress').classList.add('indeterminate');status('har_result','Файл загружен. Разбираю запросы и сохраняю настройки…','busy');};xhr.onload=()=>{let data;try{data=JSON.parse(xhr.responseText);}catch(_){reject(new Error('Аддон вернул нечитаемый ответ (HTTP '+xhr.status+'). Открой журнал аддона.'));return;}if(xhr.status<200||xhr.status>=300){reject(new Error(describeError(data,xhr.status)));return;}resolve(data);};xhr.onerror=()=>reject(new Error('Браузер не смог связаться с аддоном. Обнови страницу панели и проверь, что аддон запущен.'));xhr.ontimeout=()=>reject(new Error('Обработка заняла больше 3 минут и была прервана. Попробуй HAR поменьше.'));xhr.onabort=()=>reject(new Error('Загрузка отменена.'));xhr.send(file);});}
+function uploadHar(file){return new Promise((resolve,reject)=>{const xhr=new XMLHttpRequest();xhr.open('POST',apiUrl('import-har'));xhr.setRequestHeader('Content-Type','application/json');xhr.timeout=600000;xhr.upload.onprogress=e=>{if(e.lengthComputable){const percent=Math.round(e.loaded/e.total*100);$('progress').hidden=false;$('progress').classList.remove('indeterminate');$('progress').firstElementChild.style.width=percent+'%';status('har_result','Загружаю HAR на Home Assistant… '+percent+'%','busy');}};xhr.upload.onload=()=>{$('progress').classList.add('indeterminate');status('har_result','Файл загружен. Разбираю запросы и сохраняю настройки…','busy');};xhr.onload=()=>{let data;try{data=JSON.parse(xhr.responseText);}catch(_){reject(new Error('Аддон вернул нечитаемый ответ (HTTP '+xhr.status+'). Открой журнал аддона.'));return;}if(xhr.status<200||xhr.status>=300){reject(new Error(describeError(data,xhr.status)));return;}resolve(data);};xhr.onerror=()=>reject(new Error('Браузер не смог связаться с аддоном. Обнови страницу панели и проверь, что аддон запущен.'));xhr.ontimeout=()=>reject(new Error('Загрузка и обработка заняли больше 10 минут. Попробуй HAR поменьше.'));xhr.onabort=()=>reject(new Error('Загрузка отменена.'));xhr.send(file);});}
 $('har').addEventListener('change',e=>{const file=e.target.files[0];$('filename').textContent=file?file.name+' · '+(file.size/1024/1024).toFixed(1)+' МиБ':'Файл ещё не выбран';if(file)status('har_result','Файл выбран. Нажми «Загрузить и импортировать».');});
 const drop=$('dropzone');for(const name of ['dragenter','dragover'])drop.addEventListener(name,e=>{e.preventDefault();drop.classList.add('drag');});for(const name of ['dragleave','drop'])drop.addEventListener(name,e=>{e.preventDefault();drop.classList.remove('drag');});drop.addEventListener('drop',e=>{const file=e.dataTransfer.files[0];if(!file)return;const transfer=new DataTransfer();transfer.items.add(file);$('har').files=transfer.files;$('har').dispatchEvent(new Event('change',{bubbles:true}));});
-$('import_button').addEventListener('click',async()=>{const file=$('har').files[0];if(!file){status('har_result','Сначала выбери HAR-файл.','error');return;}if(file.size>50*1024*1024){status('har_result','Файл больше лимита 50 МиБ. Экспортируй HAR только с запросами 5ka.ru.','error');return;}const button=$('import_button');button.disabled=true;$('progress').hidden=false;$('progress').classList.add('indeterminate');$('progress').firstElementChild.style.width='';status('har_result','Отправляю «'+file.name+'» на Home Assistant…','busy');try{const data=await uploadHar(file);$('progress').hidden=true;showImportResult(data);}catch(error){$('progress').hidden=true;status('har_result',error.message||String(error),'error');}finally{button.disabled=false;}});
+$('import_button').addEventListener('click', async () => {
+  const file = $('har').files[0];
+  if (!file) {
+    status('har_result', 'Сначала выбери HAR-файл.', 'error');
+    return;
+  }
+  if (file.size > maxHarMiB * 1024 * 1024) {
+    status('har_result', `HAR превышает лимит ${maxHarMiB} МиБ.`, 'error');
+    return;
+  }
+
+  const button = $('import_button');
+  const progress = $('progress');
+  button.disabled = true;
+  progress.hidden = false;
+  progress.classList.add('indeterminate');
+  progress.firstElementChild.style.width = '';
+  status('har_result', `Отправляю «${file.name}» на Home Assistant…`, 'busy');
+  try {
+    showImportResult(await uploadHar(file));
+  } catch (error) {
+    status('har_result', error.message || String(error), 'error');
+  } finally {
+    progress.hidden = true;
+    button.disabled = false;
+  }
+});
 async function postJson(path,payload){const response=await fetch(apiUrl(path),{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)});let data;try{data=await response.json();}catch(_){throw new Error('Аддон вернул нечитаемый ответ (HTTP '+response.status+').');}if(!response.ok)throw new Error(data.error||'Ошибка HTTP '+response.status);return data;}
 $('manual').addEventListener('submit',async e=>{e.preventDefault();const button=$('manual_button');button.disabled=true;status('manual_result','Сохраняю настройки…','busy');const form=Object.fromEntries(new FormData(e.target));const headers={};for(const [field,name] of [['x_app_version','x-app-version'],['x_authorization','x-authorization'],['x_device_id','x-device-id'],['x_session_id','x-session-id'],['x_platform','x-platform']])if(form[field])headers[name]=form[field];try{const data=await postJson('manual-config',{store_id:form.store_id,headers,cookie:form.cookie});status('manual_result','Сохранено. Заголовки: '+data.headers.join(', ')+'; cookies: '+(data.cookie_names.join(', ')||'нет'),'ok');$('summary').textContent='Данные сессии сохранены.';}catch(error){status('manual_result',error.message||String(error),'error');}finally{button.disabled=false;}});
 async function refreshStatus(){try{const response=await fetch(apiUrl('healthz'));const data=await response.json();$('summary').textContent=data.configured?'Настроено. Заголовки: '+data.headers.join(', ')+'; cookies: '+(data.cookie_names.join(', ')||'нет'):'Пока не настроено.';}catch(error){$('summary').textContent='Не удалось получить статус: '+error.message;}}

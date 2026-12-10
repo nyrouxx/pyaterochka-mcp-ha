@@ -27,7 +27,8 @@ TOKEN_FILE = DATA / "mcp_bearer_token"
 HA_TOKEN_FILE = DATA / "mcp_ha_bearer_token"
 MCP_PORT = 8765
 DISCOVERY_HOST = os.environ.get("PYATEROCHKA_MCP_DISCOVERY_HOST")
-MAX_HAR_BYTES = 50 * 1024 * 1024
+MAX_HAR_MIB = 256
+MAX_HAR_BYTES = MAX_HAR_MIB * 1024 * 1024
 MAX_JSON_BYTES = 256 * 1024
 LOGGER = logging.getLogger("pyaterochka_mcp_ha")
 
@@ -86,6 +87,7 @@ async def panel(_: Request):
     configured = bool(_safe_config_summary()["configured"])
     page = Path(__file__).with_name("panel.html").read_text(encoding="utf-8")
     page = page.replace("__CONFIGURED__", "true" if configured else "false")
+    page = page.replace("__MAX_HAR_MIB__", str(MAX_HAR_MIB))
     return HTMLResponse(page)
 
 
@@ -129,22 +131,22 @@ async def manual_config(request: Request):
 
 
 async def import_har_upload(request: Request):
+    too_large = {"ok": False, "error": f"HAR превышает лимит {MAX_HAR_MIB} МиБ."}
     try:
         if int(request.headers.get("content-length", "0") or 0) > MAX_HAR_BYTES:
-            return JSONResponse({"ok": False, "error": "HAR больше лимита 50 МиБ."}, status_code=413)
-        body = await request.body()
-        if len(body) > MAX_HAR_BYTES:
-            return JSONResponse({"ok": False, "error": "HAR больше лимита 50 МиБ."}, status_code=413)
-        with tempfile.NamedTemporaryFile(prefix="5ka-", suffix=".har", delete=False) as stream:
-            temp_path = Path(stream.name)
-            os.chmod(temp_path, 0o600)
-            stream.write(body)
-        try:
+            return JSONResponse(too_large, status_code=413)
+        with tempfile.TemporaryDirectory(prefix="5ka-") as temp_dir:
+            temp_path = Path(temp_dir) / "capture.har"
+            received = 0
+            with temp_path.open("wb") as stream:
+                async for chunk in request.stream():
+                    received += len(chunk)
+                    if received > MAX_HAR_BYTES:
+                        return JSONResponse(too_large, status_code=413)
+                    stream.write(chunk)
             config, report = await asyncio.to_thread(
                 import_har, temp_path, existing=load_config()
             )
-        finally:
-            temp_path.unlink(missing_ok=True)
         api_calls = report.get("observed_5ka_api_calls", 0)
         if api_calls == 0:
             return JSONResponse({
