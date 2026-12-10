@@ -11,14 +11,15 @@ from pathlib import Path
 
 import uvicorn
 from starlette.applications import Starlette
+from starlette.exceptions import HTTPException
 from starlette.requests import Request
 from starlette.responses import HTMLResponse, JSONResponse
 from starlette.routing import Route
 
-from pyaterochka_mcp.config import load_config, save_config
+from pyaterochka_mcp.config import Location, load_config, save_config
 from pyaterochka_mcp.har_import import import_har
 from pyaterochka_mcp.security import validate_identifier
-from pyaterochka_mcp.server import mcp
+from pyaterochka_mcp.server import mcp, set_delivery_address
 
 from hass_mcp import HA_PATH, build_ha_mcp
 
@@ -30,6 +31,7 @@ DISCOVERY_HOST = os.environ.get("PYATEROCHKA_MCP_DISCOVERY_HOST")
 MAX_HAR_MIB = 256
 MAX_HAR_BYTES = MAX_HAR_MIB * 1024 * 1024
 MAX_JSON_BYTES = 256 * 1024
+CONFIG_LOCK = asyncio.Lock()
 LOGGER = logging.getLogger("pyaterochka_mcp_ha")
 
 
@@ -68,6 +70,7 @@ def _safe_config_summary() -> dict[str, object]:
     config = load_config()
     return {
         "configured": _has_credentials(config) and bool(config.store_id),
+        "delivery_configured": config.location.is_set(),
         "transport": config.transport,
         "store_id": config.store_id,
         "headers": sorted(config.headers),
@@ -84,11 +87,26 @@ def _has_credentials(config) -> bool:
 
 
 async def panel(_: Request):
-    configured = bool(_safe_config_summary()["configured"])
+    summary = _safe_config_summary()
     page = Path(__file__).with_name("panel.html").read_text(encoding="utf-8")
-    page = page.replace("__CONFIGURED__", "true" if configured else "false")
+    page = page.replace("__CONFIGURED__", "true" if summary["configured"] else "false")
+    page = page.replace("__DELIVERY_CONFIGURED__", "true" if summary["delivery_configured"] else "false")
     page = page.replace("__MAX_HAR_MIB__", str(MAX_HAR_MIB))
     return HTMLResponse(page)
+
+
+async def _read_config_json(request: Request) -> dict:
+    if int(request.headers.get("content-length", "0") or 0) > MAX_JSON_BYTES:
+        raise HTTPException(413, "Конфигурация слишком большая.")
+    body = bytearray()
+    async for chunk in request.stream():
+        if len(body) + len(chunk) > MAX_JSON_BYTES:
+            raise HTTPException(413, "Конфигурация слишком большая.")
+        body.extend(chunk)
+    payload = json.loads(body)
+    if not isinstance(payload, dict):
+        raise ValueError("Ожидается JSON-объект конфигурации.")
+    return payload
 
 
 def _manual_fields(payload: dict) -> tuple[dict[str, str], dict[str, str]]:
@@ -107,27 +125,50 @@ def _manual_fields(payload: dict) -> tuple[dict[str, str], dict[str, str]]:
 
 async def manual_config(request: Request):
     try:
-        if int(request.headers.get("content-length", "0") or 0) > MAX_JSON_BYTES:
-            return JSONResponse({"ok": False, "error": "Конфигурация слишком большая."}, status_code=413)
-        body = await request.body()
-        if len(body) > MAX_JSON_BYTES:
-            return JSONResponse({"ok": False, "error": "Конфигурация слишком большая."}, status_code=413)
-        payload = json.loads(body)
-        if not isinstance(payload, dict):
-            raise ValueError("Ожидается JSON-объект конфигурации.")
+        payload = await _read_config_json(request)
         store_id = validate_identifier(str(payload.get("store_id") or ""), field="store_id")
         headers, cookies = _manual_fields(payload)
-        config = load_config()
-        config.store_id = store_id
-        config.transport = "http"
-        config.headers.update(headers)
-        config.cookies.update(cookies)
-        if not _has_credentials(config):
-            raise ValueError("Не хватает данных сессии. Вставь x-authorization или x-session-id из HAR; можно также вставить Cookie целиком.")
-        save_config(config)
+        async with CONFIG_LOCK:
+            config = load_config()
+            if config.store_id != store_id:
+                config.location = Location()
+            config.store_id = store_id
+            config.transport = "http"
+            config.headers.update(headers)
+            config.cookies.update(cookies)
+            if not _has_credentials(config):
+                raise ValueError("Не хватает данных сессии. Вставь x-authorization или x-session-id из HAR; можно также вставить Cookie целиком.")
+            save_config(config)
         return JSONResponse({"ok": True, **_safe_config_summary()})
-    except (ValueError, json.JSONDecodeError) as exc:
+    except HTTPException as exc:
+        return JSONResponse({"ok": False, "error": exc.detail}, status_code=exc.status_code)
+    except ValueError as exc:
         return JSONResponse({"ok": False, "error": str(exc)}, status_code=400)
+
+
+async def delivery_config(request: Request):
+    if request.client is None or request.client.host != "172.30.32.2":
+        return JSONResponse({"ok": False, "error": "Открой панель аддона через Home Assistant."}, status_code=403)
+    media_type = request.headers.get("content-type", "").partition(";")[0].strip().lower()
+    if media_type != "application/json":
+        return JSONResponse({"ok": False, "error": "Ожидается JSON."}, status_code=415)
+    try:
+        payload = await _read_config_json(request)
+        address = payload.get("address")
+        if not isinstance(address, str) or not 3 <= len(address.strip()) <= 500:
+            raise ValueError("Введи город, улицу и номер дома.")
+    except HTTPException as exc:
+        return JSONResponse({"ok": False, "error": exc.detail}, status_code=exc.status_code)
+    except ValueError:
+        return JSONResponse({"ok": False, "error": "Введи город, улицу и номер дома."}, status_code=400)
+
+    async with CONFIG_LOCK:
+        if not _has_credentials(load_config()):
+            return JSONResponse({"ok": False, "error": "Сначала сохрани данные сессии Пятёрочки."}, status_code=409)
+        result = await set_delivery_address(address.strip())
+    if not result["ok"]:
+        return JSONResponse({"ok": False, "error": f"Не удалось сохранить адрес. {result['error']}"}, status_code=422)
+    return JSONResponse({"ok": True})
 
 
 async def import_har_upload(request: Request):
@@ -144,36 +185,40 @@ async def import_har_upload(request: Request):
                     if received > MAX_HAR_BYTES:
                         return JSONResponse(too_large, status_code=413)
                     stream.write(chunk)
-            config, report = await asyncio.to_thread(
-                import_har, temp_path, existing=load_config()
-            )
-        api_calls = report.get("observed_5ka_api_calls", 0)
-        if api_calls == 0:
-            return JSONResponse({
-                "ok": False,
-                "error": "HAR открылся, но в нём не найдено запросов к API 5ka.ru. Экспортируй HAR with content со страницы 5ka.ru после входа и действий с корзиной.",
-            }, status_code=400)
-        config.transport = "http"
-        if not _has_credentials(config):
-            return JSONResponse({
-                "ok": False,
-                "error": "HAR прочитан, запросы 5ka.ru есть, но сессионные данные не найдены. Проверь, что был выполнен вход и HAR экспортирован с content.",
-                "observed_5ka_api_calls": api_calls,
-                "captured_header_names": report.get("captured_session_headers", []),
-                "captured_cookie_names": report.get("captured_cookie_names", []),
-            }, status_code=400)
-        if not config.store_id:
-            return JSONResponse({
-                "ok": False,
-                "error": "HAR прочитан и сессия найдена, но ID магазина не обнаружен. Выбери адрес/магазин на 5ka.ru и экспортируй новый HAR.",
-                "observed_5ka_api_calls": api_calls,
-                "captured_header_names": report.get("captured_session_headers", []),
-                "captured_cookie_names": report.get("captured_cookie_names", []),
-            }, status_code=400)
-        save_config(config)
+            async with CONFIG_LOCK:
+                existing = load_config()
+                previous_store = existing.store_id
+                config, report = await asyncio.to_thread(import_har, temp_path, existing=existing)
+                api_calls = report.get("observed_5ka_api_calls", 0)
+                if api_calls == 0:
+                    return JSONResponse({
+                        "ok": False,
+                        "error": "HAR открылся, но в нём не найдено запросов к API 5ka.ru. Экспортируй HAR with content со страницы 5ka.ru после входа и действий с корзиной.",
+                    }, status_code=400)
+                config.transport = "http"
+                if not _has_credentials(config):
+                    return JSONResponse({
+                        "ok": False,
+                        "error": "HAR прочитан, запросы 5ka.ru есть, но сессионные данные не найдены. Проверь, что был выполнен вход и HAR экспортирован с content.",
+                        "observed_5ka_api_calls": api_calls,
+                        "captured_header_names": report.get("captured_session_headers", []),
+                        "captured_cookie_names": report.get("captured_cookie_names", []),
+                    }, status_code=400)
+                if not config.store_id:
+                    return JSONResponse({
+                        "ok": False,
+                        "error": "HAR прочитан и сессия найдена, но ID магазина не обнаружен. Выбери адрес/магазин на 5ka.ru и экспортируй новый HAR.",
+                        "observed_5ka_api_calls": api_calls,
+                        "captured_header_names": report.get("captured_session_headers", []),
+                        "captured_cookie_names": report.get("captured_cookie_names", []),
+                    }, status_code=400)
+                if config.store_id != previous_store:
+                    config.location = Location()
+                save_config(config)
         return JSONResponse({
             "ok": True,
             "configured": True,
+            "delivery_configured": config.location.is_set(),
             "message": "HAR успешно импортирован и настройки сохранены.",
             "observed_5ka_api_calls": api_calls,
             "store_id": config.store_id,
@@ -261,6 +306,7 @@ ingress_app = Starlette(routes=[
     Route("/", panel),
     Route("/import-har", import_har_upload, methods=["POST"]),
     Route("/manual-config", manual_config, methods=["POST"]),
+    Route("/delivery-config", delivery_config, methods=["POST"]),
     Route("/healthz", health),
 ])
 

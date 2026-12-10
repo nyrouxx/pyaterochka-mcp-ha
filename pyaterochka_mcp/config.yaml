@@ -1,5 +1,5 @@
 name: MCP Пятёрочки
-version: 0.1.10
+version: 0.1.11
 slug: pyaterochka_mcp
 description: Каталог и корзина Пятёрочки через MCP для Home Assistant
 url: https://github.com/nyrouxx/pyaterochka-mcp-ha
