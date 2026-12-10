@@ -11,6 +11,7 @@ RUN apk add --no-cache python3 py3-pip curl \
 
 COPY upstream.lock /tmp/upstream.lock
 COPY app/ /app/
+COPY --chmod=755 run.sh discover.sh /app/
 RUN . /tmp/upstream.lock \
     && curl --fail --location --silent --show-error \
       "https://github.com/shi-kirill/pyaterochka-mcp/releases/download/${PYATEROCHKA_TAG}/pyaterochka_mcp-${PYATEROCHKA_VERSION}.tar.gz" \
@@ -23,4 +24,4 @@ RUN . /tmp/upstream.lock \
     && rm -rf /tmp/pyaterochka-mcp /tmp/upstream.tar.gz /tmp/upstream.lock
 
 WORKDIR /app
-CMD ["python3", "/app/run.py"]
+CMD ["/app/run.sh"]

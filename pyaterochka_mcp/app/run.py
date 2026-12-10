@@ -7,39 +7,48 @@ import logging
 import os
 import secrets
 import tempfile
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, suppress
 from pathlib import Path
 
 import uvicorn
 from starlette.applications import Starlette
 from starlette.requests import Request
 from starlette.responses import HTMLResponse, JSONResponse
-from starlette.routing import Mount, Route
+from starlette.routing import Route
 
 from pyaterochka_mcp.config import load_config, save_config
 from pyaterochka_mcp.har_import import import_har
 from pyaterochka_mcp.security import validate_identifier
+from pyaterochka_mcp.server import mcp
+
+from hass_mcp import HA_PATH, build_ha_mcp
 
 DATA = Path("/data")
 TOKEN_FILE = DATA / "mcp_bearer_token"
+HA_TOKEN_FILE = DATA / "mcp_ha_bearer_token"
+MCP_PORT = 8765
+DISCOVERY_HOST = os.environ.get("PYATEROCHKA_MCP_DISCOVERY_HOST")
 MAX_HAR_BYTES = 50 * 1024 * 1024
 MAX_JSON_BYTES = 256 * 1024
 LOGGER = logging.getLogger("pyaterochka_mcp_ha")
 
 
-def get_token() -> str:
+def get_token(path: Path = TOKEN_FILE) -> str:
     DATA.mkdir(mode=0o700, parents=True, exist_ok=True)
-    if not TOKEN_FILE.exists():
-        TOKEN_FILE.write_text(secrets.token_urlsafe(40), encoding="ascii")
-        TOKEN_FILE.chmod(0o600)
-    return TOKEN_FILE.read_text(encoding="ascii").strip()
+    if not path.exists():
+        fd = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+        with os.fdopen(fd, "w", encoding="ascii") as file:
+            file.write(secrets.token_urlsafe(40))
+    return path.read_text(encoding="ascii").strip()
 
 
 async def auth_middleware(scope, receive, send):
-    if scope["type"] == "http" and scope.get("path", "").startswith("/mcp"):
+    path = scope.get("path", "").rstrip("/")
+    if scope["type"] == "http" and path in ("/mcp", HA_PATH):
         headers = dict(scope.get("headers", []))
-        supplied = headers.get(b"authorization", b"").decode("latin1")
-        expected = "Bearer " + get_token()
+        supplied = headers.get(b"authorization", b"")
+        token_path = HA_TOKEN_FILE if path == HA_PATH else TOKEN_FILE
+        expected = ("Bearer " + get_token(token_path)).encode("ascii")
         if not secrets.compare_digest(supplied, expected):
             body = b'{"error":"unauthorized"}'
             await send({
@@ -188,22 +197,66 @@ async def health(_: Request):
     return JSONResponse({"ok": True, **_safe_config_summary()})
 
 
+async def announce_ha_mcp(host: str) -> None:
+    config = json.dumps({
+        "url": f"http://{host}:{MCP_PORT}{HA_PATH}",
+        "token": get_token(HA_TOKEN_FILE),
+    }).encode()
+    while True:
+        try:
+            _, connection = await asyncio.open_connection("127.0.0.1", MCP_PORT)
+            connection.close()
+            await connection.wait_closed()
+        except OSError:
+            await asyncio.sleep(1)
+            continue
+
+        process = await asyncio.create_subprocess_exec(
+            "/app/discover.sh",
+            stdin=asyncio.subprocess.PIPE,
+            stdout=asyncio.subprocess.DEVNULL,
+            stderr=asyncio.subprocess.DEVNULL,
+        )
+        try:
+            await asyncio.wait_for(process.communicate(config), timeout=10)
+            if process.returncode == 0:
+                LOGGER.info("MCP Пятёрочки объявлен в Home Assistant.")
+                return
+        except TimeoutError:
+            pass
+        finally:
+            if process.returncode is None:
+                with suppress(ProcessLookupError):
+                    process.kill()
+                await process.wait()
+        LOGGER.warning("Не удалось объявить MCP в Supervisor. Повтор через 15 секунд.")
+        await asyncio.sleep(15)
+
+
+@asynccontextmanager
 async def lifespan(_: Starlette):
     ingress_config = uvicorn.Config(ingress_app, host="0.0.0.0", port=8099, log_level="warning")
     ingress_server = uvicorn.Server(ingress_config)
     ingress_task = asyncio.create_task(ingress_server.serve())
+    discovery_task = asyncio.create_task(announce_ha_mcp(DISCOVERY_HOST)) if DISCOVERY_HOST else None
     try:
-        async with mcp_app.router.lifespan_context(mcp_app):
+        async with (
+            mcp_app.router.lifespan_context(mcp_app),
+            ha_app.router.lifespan_context(ha_app),
+        ):
             yield
     finally:
+        if discovery_task:
+            discovery_task.cancel()
+            with suppress(asyncio.CancelledError):
+                await discovery_task
         ingress_server.should_exit = True
         await ingress_task
 
 
-from pyaterochka_mcp.server import mcp
-
 mcp_app = mcp.streamable_http_app()
-app = Starlette(routes=[Mount("/", app=mcp_app)], lifespan=lifespan)
+ha_app = build_ha_mcp(DATA / "options.json", DISCOVERY_HOST or "127.0.0.1", MCP_PORT).streamable_http_app()
+app = Starlette(routes=[*mcp_app.routes, *ha_app.routes], lifespan=lifespan)
 ingress_app = Starlette(routes=[
     Route("/", panel),
     Route("/import-har", import_har_upload, methods=["POST"]),
@@ -213,4 +266,5 @@ ingress_app = Starlette(routes=[
 
 if __name__ == "__main__":
     get_token()
-    uvicorn.run(auth_middleware, host="0.0.0.0", port=8765, lifespan="on")
+    get_token(HA_TOKEN_FILE)
+    uvicorn.run(auth_middleware, host="0.0.0.0", port=MCP_PORT, lifespan="on")
