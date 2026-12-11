@@ -21,6 +21,7 @@
       "other_method": "X5 ID offered a different confirmation method. SMS is unavailable for this attempt.",
       "rate_limited": "X5 ID is limiting attempts. Try again later.",
       "unexpected_response": "X5 ID returned an unexpected response. Start sign-in again.",
+      "sms_service_error": "X5 ID returned an error before confirming the SMS request ({detail}).",
       "x5_error": "X5 ID did not complete sign-in ({detail})."
     },
     "abort": {

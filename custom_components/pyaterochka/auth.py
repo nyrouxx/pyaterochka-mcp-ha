@@ -43,6 +43,7 @@ MAX_RESPONSE = 512 * 1024
 PAGE_ID = re.compile(r'''(?:["']pageId["']\s*:|kcContext\.pageId\s*=)\s*["']([a-z-]+)(?:\.ftl)?["']''')
 LOGIN_ACTION = re.compile(r'''["']?loginAction["']?\s*:\s*["']([^"']+)''')
 ERROR_SUMMARY = re.compile(r'''["']summary["']\s*:\s*["']([^"']+)''')
+TRACE_ID = re.compile(r"[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}", re.IGNORECASE)
 # Match documented themes/error texts without putting the upstream response in logs.
 ERROR_MARKERS = {
     "cookie": "session_cookie",
@@ -97,6 +98,7 @@ class Response:
     url: str
     location: str | None
     text: str
+    trace_id: str | None = None
 
     @property
     def page(self) -> str:
@@ -128,6 +130,8 @@ class Response:
         summary = html.unescape(match[1]).lower() if match else ""
         reason = next((code for marker, code in ERROR_MARKERS.items() if marker in summary), "unknown")
         detail = f"{step}, HTTP {self.status}, {self.page}, {reason}"
+        if self.trace_id:
+            detail += f", X5 trace {self.trace_id}"
         _LOGGER.warning("X5 ID: %s", detail)
         if self.status == 429:
             return LoginError("rate_limited", detail=detail)
@@ -135,6 +139,8 @@ class Response:
             return LoginError("expired", detail=detail)
         if self.page in {"auth-call", "mobile-id", "webauthn-authenticate", "webauthn-register"}:
             return LoginError("other_method", detail=detail)
+        if step in {"sms_request", "sms_after_call"} and reason == "upstream_error":
+            return LoginError("sms_service_error", detail=detail)
         return LoginError("x5_error", detail=detail)
 
 
@@ -150,7 +156,13 @@ async def _request(client: aiohttp.ClientSession, method: str, url: str, **kwarg
                 data.extend(chunk)
                 if len(data) > MAX_RESPONSE:
                     raise LoginError("unexpected_response")
-            return Response(raw.status, str(raw.url), None, data.decode("utf-8", errors="replace"))
+            # X5 shows this correlation ID on its error page for support.
+            cookie = raw.cookies.get("KC_TRACE_ID")
+            trace = cookie.value if raw.status >= 400 and cookie is not None else ""
+            return Response(
+                raw.status, str(raw.url), None, data.decode("utf-8", errors="replace"),
+                trace if TRACE_ID.fullmatch(trace) else None,
+            )
     except (aiohttp.ClientError, TimeoutError):
         # aiohttp exceptions may embed the authorization URL.
         raise LoginError("cannot_connect") from None
@@ -247,11 +259,13 @@ class PhoneLogin:
         page = await _post_form(self.client, page, {
             "mobile_phone": self.phone, "rememberMe": "on", "is_browser_support_passkey": "false",
         })
+        step = "sms_request"
         if page.success and page.page == "auth-call":
             # This is the form behind X5 ID's «Войти через SMS» button.
+            step = "sms_after_call"
             page = await _post_form(self.client, page, {})
         if not page.success or page.page not in SMS_PAGES:
-            raise page.failure("sms_request")
+            raise page.failure(step)
         self.page = page
         self.expires = time.monotonic() + 600
 

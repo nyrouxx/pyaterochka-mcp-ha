@@ -89,7 +89,9 @@ class PyaterochkaConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             step_id="phone",
             data_schema=PHONE_SCHEMA,
             errors={"phone" if error.key == "invalid_phone" else "base": error.key},
-            description_placeholders={"detail": error.detail} if error.key == "x5_error" else None,
+            description_placeholders=(
+                {"detail": error.detail} if error.key in {"x5_error", "sms_service_error"} else None
+            ),
         )
 
     async def _close_login(self) -> None:
