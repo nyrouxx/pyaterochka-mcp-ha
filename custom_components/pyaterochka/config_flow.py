@@ -11,6 +11,7 @@ from homeassistant.helpers.selector import TextSelector, TextSelectorConfig, Tex
 
 from .auth import LoginError, PhoneLogin, credential_store
 from .const import CONF_STORAGE_ID, DOMAIN, NAME
+from .shopping import Shopping
 
 PHONE_SCHEMA = vol.Schema({
     vol.Required("phone"): TextSelector(TextSelectorConfig(type=TextSelectorType.TEL)),
@@ -30,6 +31,11 @@ class PyaterochkaConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
 
     VERSION = 1
     _login: PhoneLogin | None = None
+
+    @staticmethod
+    @callback
+    def async_get_options_flow(config_entry: config_entries.ConfigEntry) -> config_entries.OptionsFlow:
+        return DeliveryOptionsFlow()
 
     async def async_step_user(self, user_input=None):
         """Allow a single configured account."""
@@ -129,3 +135,24 @@ class PyaterochkaConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         """Close the session when the user cancels the setup dialog."""
         if self._login is not None:
             self.hass.async_create_task(self._close_login())
+
+
+class DeliveryOptionsFlow(config_entries.OptionsFlow):
+    """Run delivery synchronization again on demand."""
+
+    async def async_step_init(self, user_input=None):
+        entry: config_entries.ConfigEntry[Shopping] = self.config_entry
+        if entry.state is not config_entries.ConfigEntryState.LOADED:
+            return self.async_abort(reason="not_loaded")
+        shopping = entry.runtime_data
+        if user_input is None:
+            return self.async_show_form(step_id="init")
+
+        await shopping.async_initialize_delivery(refresh=True)
+        if shopping.delivery_setup == "ready":
+            return self.async_create_entry(title="", data=dict(entry.options))
+        return self.async_show_form(
+            step_id="init",
+            errors={"base": shopping.delivery_setup},
+            description_placeholders={"detail": shopping.delivery_error or ""},
+        )

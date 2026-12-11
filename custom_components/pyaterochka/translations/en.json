@@ -34,5 +34,23 @@
       "already_in_progress": "Pyaterochka account setup is already in progress.",
       "reauth_successful": "X5 ID sign-in renewed."
     }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Refresh delivery address and store",
+        "description": "Submit to reload the delivery address and store from your Pyaterochka account."
+      }
+    },
+    "error": {
+      "api_error": "Could not load delivery settings from Pyaterochka ({detail}).",
+      "choose_address": "The account has multiple addresses. Select one in Pyaterochka, then refresh the delivery settings.",
+      "no_saved_address": "There are no saved delivery addresses in the Pyaterochka account.",
+      "no_store": "Pyaterochka found no delivery store for this address.",
+      "storage_error": "Home Assistant could not save the delivery settings."
+    },
+    "abort": {
+      "not_loaded": "Wait for the Pyaterochka integration to load."
+    }
   }
 }

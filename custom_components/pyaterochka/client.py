@@ -6,15 +6,17 @@ import asyncio
 import hashlib
 import json
 import math
+from dataclasses import dataclass
 from decimal import Decimal, InvalidOperation
 from typing import Any
 
 import httpx2 as httpx
 
 from .checkout_guard import to_kopecks
-from .config import Config
+from .config import Config, SavedAddress
 from .endpoints import resolve_endpoint
 from .errors import (
+    DeliverySetupError,
     PyaterochkaAmbiguousMutationError,
     PyaterochkaApiError,
     PyaterochkaAuthError,
@@ -83,6 +85,32 @@ def _first(data: dict[str, Any], *keys: str, default: Any = None) -> Any:
         if value is not None:
             return value
     return default
+
+
+def _coordinates(address: dict[str, Any]) -> tuple[float, float] | None:
+    lat, lon = _amount(address.get("lat")), _amount(address.get("lon"))
+    if lat is not None and lon is not None and -90 <= lat <= 90 and -180 <= lon <= 180:
+        return lat, lon
+    return None
+
+
+def _delivery_details(address: dict[str, Any]) -> dict[str, str]:
+    return {
+        key: str(address[key])
+        for key in ADDRESS_DETAIL_KEYS
+        if address.get(key) is not None
+    }
+
+
+@dataclass(frozen=True)
+class AccountAddress:
+    """A saved address from the Pyaterochka delivery account."""
+
+    is_current: bool
+    display: str
+    lat: float
+    lon: float
+    details: dict[str, str]
 
 
 def _redact(value: Any, *, depth: int = 0) -> Any:
@@ -177,6 +205,13 @@ def _walk_for_cart(raw: Any) -> dict[str, Any]:
                 return data[key]
         return data
     return raw
+
+
+def _order_root(raw: Any) -> dict[str, Any]:
+    if not isinstance(raw, dict):
+        return {}
+    data = raw.get("data")
+    return data if isinstance(data, dict) else raw
 
 
 def _masked_card(value: Any) -> str | None:
@@ -522,9 +557,7 @@ def _payment_state_resolved(status: Any) -> bool:
 
 
 def normalize_cart(raw: Any) -> dict[str, Any]:
-    root = raw if isinstance(raw, dict) else {}
-    if isinstance(root.get("data"), dict):
-        root = root["data"]
+    root = _order_root(raw)
     data = _walk_for_cart(raw)
     items_raw: list[Any] = []
     for key in ("items", "products", "positions", "lines"):
@@ -839,11 +872,9 @@ class PyaterochkaClient:
                     "automatically retried if it could change upstream state."
                 ) from exc
 
-            if response_status in (401, 403):
+            if response_status == 401:
                 raise PyaterochkaAuthError(
-                    f"Pyaterochka rejected {name} with HTTP {response_status}. "
-                    "Renew X5 ID sign-in in Home Assistant. If this repeats, the "
-                    "X5 API may not accept the mobile OAuth token for this route."
+                    f"Pyaterochka rejected {name} with HTTP 401."
                 )
             if 300 <= response_status < 400:
                 raise PyaterochkaApiError(
@@ -873,10 +904,103 @@ class PyaterochkaClient:
     def _require_store(self) -> str:
         if not self.config.store_id:
             raise PyaterochkaConfigError(
-                "No delivery store selected. Use find_nearest_store(..., select=true) "
-                "or set_store first."
+                "The delivery store is unavailable. Check delivery setup in "
+                "the Pyaterochka integration in Home Assistant."
             )
         return validate_identifier(self.config.store_id, field="store_id")
+
+    async def account_addresses(self) -> list[AccountAddress]:
+        """Read saved delivery addresses using the account session."""
+        raw = await self._request("account_addresses")
+        addresses = raw.get("saved_addresses") if isinstance(raw, dict) else None
+        if not isinstance(addresses, list):
+            raise PyaterochkaApiError("Unexpected account_addresses response.")
+        result = []
+        for address in addresses:
+            coordinates = _coordinates(address) if isinstance(address, dict) else None
+            if coordinates is None:
+                raise PyaterochkaApiError("Invalid coordinates in account_addresses response.")
+            display = sanitize_external_text(
+                address.get("full_address") or address.get("name"), max_length=400
+            )
+            details = _delivery_details(address)
+            for key, source in {"city": "locality", "region": "province"}.items():
+                if address.get(source):
+                    details[key] = str(address[source])
+            result.append(AccountAddress(
+                is_current=address.get("is_current") is True,
+                display=display,
+                lat=coordinates[0],
+                lon=coordinates[1],
+                details=details,
+            ))
+        return result
+
+    async def resolve_account_address(self, address: AccountAddress) -> SavedAddress:
+        """Resolve the store serving the saved address."""
+        return SavedAddress(
+            display=address.display,
+            lat=address.lat,
+            lon=address.lon,
+            store_id=await self._delivery_store_code(address.lat, address.lon),
+            details=address.details,
+        )
+
+    async def active_cart_delivery(self) -> SavedAddress | None:
+        """Read an existing delivery cart, without creating or changing it."""
+        cart_id = await self._current_cart_id(required=False)
+        if cart_id is None:
+            return None
+        raw = await self._request("cart_get", variables={"cart_id": cart_id})
+        root = _order_root(raw)
+        if root.get("type") == "PICKUP":
+            return None
+        address = root.get("address")
+        if not isinstance(address, dict) or (coordinates := _coordinates(address)) is None:
+            return None
+        lat, lon = coordinates
+        store_id = root.get("sap_code") or root.get("store_id")
+        if store_id is None:
+            store_id = await self._delivery_store_code(lat, lon)
+        return SavedAddress(
+            display=sanitize_external_text(
+                _first(address, "formatted", "full_address"), max_length=400
+            ),
+            lat=lat,
+            lon=lon,
+            store_id=validate_identifier(store_id, field="store_id"),
+            details=_delivery_details(address),
+            courier_comment=str(root.get("comment") or "")[:500],
+            picker_comment=str(root.get("picker_comment") or "")[:500],
+        )
+
+    def _check_cart_delivery(self, raw: Any) -> None:
+        """Check that the live cart belongs to the configured delivery address."""
+        profile = self.config.delivery_profile()
+        if not self.config.delivery_from_account or profile is None:
+            return
+        root = _order_root(raw)
+        store = _first(root, "sap_code", "store_id")
+        address = root.get("address") or {}
+        coordinates = _coordinates(address) if isinstance(address, dict) else None
+        flat = address.get("flat") if isinstance(address, dict) else None
+        if (
+            root.get("type") == "PICKUP"
+            or (store is not None and str(store) != profile.store_id)
+            or (
+                coordinates is not None
+                and (
+                    not math.isclose(coordinates[0], profile.lat, abs_tol=1e-5)
+                    or not math.isclose(coordinates[1], profile.lon, abs_tol=1e-5)
+                )
+            )
+            or (flat and profile.details.get("flat") and str(flat) != profile.details["flat"])
+        ):
+            raise DeliverySetupError(
+                "cart_address_mismatch",
+                "The live cart has a different delivery address or store. "
+                "Select the intended address in Pyaterochka, then refresh it in Home Assistant.",
+            )
 
     async def find_store(self, lat: float, lon: float) -> dict[str, Any]:
         raw = await self._request("find_store", params={"lat": lat, "lon": lon})
@@ -896,6 +1020,15 @@ class PyaterochkaClient:
             "lon": _amount(_first(source, "lon", "longitude")),
         }
 
+    async def _delivery_store_code(self, lat: float, lon: float) -> str:
+        store = await self.find_store(lat, lon)
+        store_id = store.get("sap_code") or store.get("store_id")
+        if not store_id:
+            raise DeliverySetupError(
+                "no_store", "Pyaterochka found no delivery store for this address."
+            )
+        return validate_identifier(store_id, field="store_id")
+
     async def address_suggestions(
         self, query: str, *, limit: int = 5
     ) -> list[dict[str, Any]]:
@@ -910,15 +1043,9 @@ class PyaterochkaClient:
                 "The address did not resolve to a specific house. Choose an exact "
                 "house from search_delivery_addresses first."
             )
-        store = await self.find_store(resolved["lat"], resolved["lon"])
-        store_id = store.get("sap_code") or store.get("store_id")
-        if not store_id:
-            raise PyaterochkaConfigError(
-                "Pyaterochka found no delivery store for this address."
-            )
         return {
             **resolved,
-            "store_id": validate_identifier(store_id, field="store_id"),
+            "store_id": await self._delivery_store_code(resolved["lat"], resolved["lon"]),
         }
 
     async def apply_delivery_address(
@@ -937,7 +1064,7 @@ class PyaterochkaClient:
             if cart_id is None:
                 return {"upstream_cart_updated": False, "cart": None}
             live = await self._request("cart_get", variables={"cart_id": cart_id})
-            live_root = live.get("data") if isinstance(live.get("data"), dict) else live
+            live_root = _order_root(live)
             address = dict(live_root.get("address") or {})
             address.update(
                 {
@@ -967,16 +1094,7 @@ class PyaterochkaClient:
                 "No delivery location is configured. Select an address first."
             )
 
-        selected_profile = next(
-            (
-                saved
-                for saved in self.config.saved_addresses.values()
-                if saved.store_id == store_id
-                and saved.lat == self.config.location.lat
-                and saved.lon == self.config.location.lon
-            ),
-            None,
-        )
+        selected_profile = self.config.delivery_profile()
         address: dict[str, Any] = (
             dict(selected_profile.details) if selected_profile is not None else {}
         )
@@ -989,7 +1107,7 @@ class PyaterochkaClient:
         cart_id = await self._current_cart_id(required=False)
         if cart_id is not None:
             live = await self._request("cart_get", variables={"cart_id": cart_id})
-            live_root = live.get("data") if isinstance(live.get("data"), dict) else live
+            live_root = _order_root(live)
             if isinstance(live_root.get("address"), dict):
                 address = live_root["address"]
             live_store_id = live_root.get("sap_code") or live_root.get("store_id")
@@ -1011,11 +1129,7 @@ class PyaterochkaClient:
             "lat": lat if lat is not None else self.config.location.lat,
             "lon": lon if lon is not None else self.config.location.lon,
             "store_id": store_id,
-            "details": {
-                key: str(value)
-                for key, value in address.items()
-                if key in ADDRESS_DETAIL_KEYS and value is not None
-            },
+            "details": _delivery_details(address),
             "courier_comment": courier_comment,
             "picker_comment": picker_comment,
         }
@@ -1137,23 +1251,14 @@ class PyaterochkaClient:
         store_id = self._require_store()
         if not self.config.location.is_set():
             raise PyaterochkaConfigError(
-                "Creating a cart requires delivery coordinates. Select a store "
-                "with find_nearest_store(..., select=true) first."
+                "Creating a cart requires a delivery address. Check delivery "
+                "setup in the Pyaterochka integration in Home Assistant."
             )
         address = {
             "lat": self.config.location.lat,
             "lon": self.config.location.lon,
         }
-        profile = next(
-            (
-                saved
-                for saved in self.config.saved_addresses.values()
-                if saved.store_id == store_id
-                and saved.lat == self.config.location.lat
-                and saved.lon == self.config.location.lon
-            ),
-            None,
-        )
+        profile = self.config.delivery_profile()
         body: dict[str, Any] = {
             "address": address,
             "is_active": True,
@@ -1424,6 +1529,7 @@ class PyaterochkaClient:
                 cart_id, _created = await self._create_cart()
 
             live = await self._request("cart_get", variables={"cart_id": cart_id})
+            self._check_cart_delivery(live)
             normalized = normalize_cart(live)
             existing = next(
                 (
@@ -1589,6 +1695,7 @@ class PyaterochkaClient:
     async def checkout_preview(self) -> dict[str, Any]:
         cart_id = await self._current_cart_id(required=True)
         live_raw = await self._request("cart_get", variables={"cart_id": cart_id})
+        self._check_cart_delivery(live_raw)
         summary = normalize_cart(live_raw)
         methods_raw = await self._request("payment_methods")
         methods = (
@@ -1788,6 +1895,7 @@ class PyaterochkaClient:
                 "Checkout preview lacks a total or fingerprint; nothing was submitted."
             )
         live_raw = await self._request("cart_get", variables={"cart_id": cart_id})
+        self._check_cart_delivery(live_raw)
         final_cart = normalize_cart(live_raw)
         if to_kopecks(final_cart.get("total"), field="Final live total") != to_kopecks(
             confirmed_total, field="Confirmed total"

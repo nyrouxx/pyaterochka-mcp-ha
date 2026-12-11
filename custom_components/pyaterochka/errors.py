@@ -21,9 +21,17 @@ class PyaterochkaApiError(PyaterochkaError):
         self.status = status
 
 
+class DeliverySetupError(PyaterochkaConfigError):
+    """The account's delivery address or store could not be selected."""
+
+    def __init__(self, reason: str, message: str) -> None:
+        super().__init__(message)
+        self.reason = reason
+
+
 class PyaterochkaAmbiguousMutationError(PyaterochkaApiError):
     """A cart write may have succeeded although its response failed."""
 
 
 class EndpointNotConfiguredError(PyaterochkaConfigError):
-    """A private cart/checkout endpoint has not yet been captured."""
+    """A required API operation is not configured."""

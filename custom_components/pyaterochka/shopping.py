@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 from copy import deepcopy
+import logging
 import math
 from typing import Annotated, Any, Literal
 
@@ -13,7 +14,7 @@ from homeassistant.helpers.llm import ToolAnnotations
 from .checkout_guard import CheckoutGuard
 from .client import PyaterochkaClient
 from .config import Config, Location, SavedAddress
-from .errors import PyaterochkaError
+from .errors import DeliverySetupError, PyaterochkaError
 from .security import (
     MAX_ITEM_QUANTITY,
     sanitize_external_text,
@@ -21,9 +22,14 @@ from .security import (
     validate_reason_code,
 )
 
+_LOGGER = logging.getLogger(__name__)
+
 MCP_INSTRUCTIONS = """
 Use this server only with the user's own Pyaterochka account. Call
-pyaterochka_status before shopping. Search and catalog tools are read-only;
+pyaterochka_status before shopping. The integration loads delivery setup from
+the account. If it is unavailable, report the status and direct the user to
+the Pyaterochka integration in Home Assistant. Do not ask for coordinates or
+store IDs to complete setup. Search and catalog tools are read-only;
 cart tools change the user's live shared cart. Never call confirm_order unless
 the user has explicitly approved the immediately preceding checkout preview
 and its exact total. Pass both that exact total and the preview's one-time
@@ -159,6 +165,8 @@ class Shopping:
         self.http_client = http_client
         self.checkout_guard = CheckoutGuard()
         self.write_lock = asyncio.Lock()
+        self.delivery_setup = "pending"
+        self.delivery_error: str | None = None
 
     async def _save_config(self, config: Config) -> None:
         await self.store.async_save(config.to_dict())
@@ -168,11 +176,90 @@ class Shopping:
         config.headers["authorization"] = "Bearer " + await self.session.access_token()
         return await operation(PyaterochkaClient(config, self.http_client))
 
+    async def async_initialize_delivery(self, *, refresh: bool = False) -> None:
+        """Synchronize the delivery address and store without changing the cart."""
+        async with self.write_lock:
+            config = deepcopy(self.config)
+            self.delivery_error = None
+            if (
+                not refresh
+                and config.store_id
+                and config.location.is_set()
+                and not config.delivery_from_account
+            ):
+                self.delivery_setup = "ready"
+                return
+
+            self.delivery_setup = "loading"
+            try:
+                profile = await self._with_client(config, self._load_delivery)
+                if profile != config.active_delivery or not config.delivery_from_account:
+                    config.select_delivery(profile, from_account=True)
+                    await self._save_config(config)
+                    self.checkout_guard.clear()
+            except DeliverySetupError as error:
+                self.delivery_setup = error.reason
+                self.delivery_error = str(error)
+            except (PyaterochkaError, ValueError) as error:
+                self.delivery_setup = "api_error"
+                self.delivery_error = str(error)
+            except OSError:
+                self.delivery_setup = "storage_error"
+                self.delivery_error = "Home Assistant could not save the delivery settings."
+            else:
+                self.delivery_setup = "ready"
+                return
+
+            _LOGGER.warning("Pyaterochka delivery setup: %s", self.delivery_error)
+
+    @staticmethod
+    async def _load_delivery(client: PyaterochkaClient) -> SavedAddress:
+        selected = None
+        addresses = []
+        account_error = None
+        try:
+            addresses = await client.account_addresses()
+            current = [address for address in addresses if address.is_current]
+            if len(current) == 1:
+                selected = current[0]
+            elif len(addresses) == 1:
+                selected = addresses[0]
+
+            if selected is not None:
+                return await client.resolve_account_address(selected)
+        except PyaterochkaError as error:
+            account_error = error
+
+        try:
+            cart = await client.active_cart_delivery()
+        except (PyaterochkaError, ValueError):
+            if account_error is not None:
+                raise account_error from None
+            raise
+
+        if cart is not None and (
+            selected is None or (cart.lat, cart.lon) == (selected.lat, selected.lon)
+        ):
+            return cart
+        if account_error is not None:
+            raise account_error
+        if addresses:
+            raise DeliverySetupError(
+                "choose_address", "Choose the current delivery address in Pyaterochka."
+            )
+        raise DeliverySetupError(
+            "no_saved_address", "The Pyaterochka account has no saved delivery address."
+        )
+
     @tool(LOCAL_READ_ONLY)
     async def pyaterochka_status(self) -> dict[str, Any]:
         """Show local setup state. Read-only; call this before shopping."""
-        config = deepcopy(self.config)
+        config = self.config
         session_ready = self.session.signed_in
+        cart_ready = bool(config.store_id and config.location.is_set() and session_ready)
+        delivery_setup = self.delivery_setup
+        if cart_ready and not config.delivery_from_account and not self.delivery_error:
+            delivery_setup = "ready"
         return _ok(
             store_id=config.store_id,
             mode=config.mode,
@@ -192,17 +279,19 @@ class Shopping:
             known_cart_routes=True,
             known_checkout_routes=True,
             catalog_ready=bool(config.store_id and session_ready),
-            cart_ready=bool(config.store_id and config.location.is_set() and session_ready),
+            cart_ready=cart_ready,
+            delivery_setup=delivery_setup,
+            delivery_error=self.delivery_error,
             order_submit_configured=True,
             order_submit_enabled=True,
             preferred_payment_method_id=(config.checkout.preferred_payment_method_id),
             next_step=(
                 None
-                if session_ready and config.store_id
+                if cart_ready
                 else (
                     "Complete X5 ID phone/SMS login in the Pyaterochka integration in Home Assistant."
                     if not session_ready
-                    else "Select the delivery address and store with the address/store tools."
+                    else "Check delivery setup in the Pyaterochka integration in Home Assistant."
                 )
             ),
         )
@@ -215,6 +304,7 @@ class Shopping:
         try:
             config = deepcopy(self.config)
             config.store_id = validate_identifier(store_id, field="store_id")
+            config.delivery_from_account = False
             if label:
                 config.location.label = label
             await self._save_config(config)
@@ -244,6 +334,7 @@ class Shopping:
                     raise PyaterochkaError("The API returned no store code.")
                 self.checkout_guard.clear()
                 config.store_id = validate_identifier(store_id, field="store_id")
+                config.delivery_from_account = False
                 config.location = Location(
                     lat=lat, lon=lon, label=label or store.get("shop_address")
                 )
@@ -321,12 +412,7 @@ class Shopping:
                 courier_comment=courier_comment or "",
                 picker_comment=picker_comment or "",
             )
-            config.store_id = profile.store_id
-            config.location = Location(
-                lat=profile.lat,
-                lon=profile.lon,
-                label=profile.display,
-            )
+            config.select_delivery(profile)
             if saved_name is not None:
                 config.saved_addresses[saved_name] = profile
             await self._save_config(config)
@@ -382,12 +468,7 @@ class Shopping:
                     picker_comment=profile.picker_comment,
                 ),
             )
-            config.store_id = profile.store_id
-            config.location = Location(
-                lat=profile.lat,
-                lon=profile.lon,
-                label=profile.display,
-            )
+            config.select_delivery(profile)
             await self._save_config(config)
             return _ok(name=name, store_id=profile.store_id, **applied)
         except Exception as exc:  # noqa: BLE001

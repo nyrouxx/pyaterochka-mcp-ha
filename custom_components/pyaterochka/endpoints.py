@@ -11,6 +11,12 @@ from .config import Config
 from .errors import EndpointNotConfiguredError, PyaterochkaConfigError
 
 DEFAULT_ENDPOINTS: dict[str, dict[str, Any]] = {
+    "account_addresses": {
+        "method": "GET",
+        "base": "catalog",
+        "path": "/customers/v1/addresses",
+        "query": {"order_by": "created_at_desc"},
+    },
     "find_store": {
         "method": "GET",
         "base": "catalog",
@@ -218,11 +224,7 @@ def resolve_endpoint(
     elif name in config.endpoints:
         spec = deepcopy(config.endpoints[name])
     else:
-        hint = (
-            "Capture the corresponding request from your own signed-in 5ka.ru "
-            "session and add it under config.endpoints."
-        )
-        raise EndpointNotConfiguredError(f"Endpoint {name!r} is not configured. {hint}")
+        raise EndpointNotConfiguredError(f"Endpoint {name!r} is not configured.")
 
     if "url" in spec:
         url = render_path_template(str(spec["url"]), variables)

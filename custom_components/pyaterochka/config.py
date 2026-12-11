@@ -107,9 +107,28 @@ class Config:
     base_urls: dict[str, str] = field(default_factory=lambda: dict(DEFAULT_BASE_URLS))
     headers: dict[str, str] = field(default_factory=dict)
     location: Location = field(default_factory=Location)
+    active_delivery: SavedAddress | None = None
+    delivery_from_account: bool = False
     saved_addresses: dict[str, SavedAddress] = field(default_factory=dict)
     endpoints: dict[str, dict[str, Any]] = field(default_factory=dict)
     checkout: CheckoutSettings = field(default_factory=CheckoutSettings)
+
+    def select_delivery(self, profile: SavedAddress, *, from_account: bool = False) -> None:
+        self.store_id = profile.store_id
+        self.location = Location(lat=profile.lat, lon=profile.lon, label=profile.display)
+        self.active_delivery = profile
+        self.delivery_from_account = from_account
+
+    def delivery_profile(self) -> SavedAddress | None:
+        for profile in (self.active_delivery, *self.saved_addresses.values()):
+            if (
+                profile is not None
+                and profile.store_id == self.store_id
+                and profile.lat == self.location.lat
+                and profile.lon == self.location.lon
+            ):
+                return profile
+        return None
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -117,6 +136,10 @@ class Config:
             "mode": self.mode,
             "base_urls": self.base_urls,
             "location": self.location.to_dict(),
+            "active_delivery": (
+                self.active_delivery.to_dict() if self.active_delivery else None
+            ),
+            "delivery_from_account": self.delivery_from_account,
             "saved_addresses": {
                 name: address.to_dict()
                 for name, address in self.saved_addresses.items()
@@ -133,11 +156,18 @@ class Config:
         value = value or {}
         base_urls = dict(DEFAULT_BASE_URLS)
         base_urls.update(value.get("base_urls") or {})
+        active_delivery = value.get("active_delivery")
         return cls(
             store_id=value.get("store_id"),
             mode=str(value.get("mode") or "delivery"),
             base_urls=base_urls,
             location=Location.from_dict(value.get("location")),
+            active_delivery=(
+                SavedAddress.from_dict(active_delivery)
+                if isinstance(active_delivery, dict)
+                else None
+            ),
+            delivery_from_account=bool(value.get("delivery_from_account")),
             saved_addresses={
                 str(name): SavedAddress.from_dict(address)
                 for name, address in (value.get("saved_addresses") or {}).items()

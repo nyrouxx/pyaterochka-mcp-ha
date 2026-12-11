@@ -21,7 +21,7 @@ def _shopping_store(hass: HomeAssistant, storage_id: str) -> Store[dict[str, Any
     return Store(hass, 1, f"{DOMAIN}.{storage_id}.shopping", private=True, atomic_writes=True)
 
 
-async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
+async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry[Shopping]) -> None:
     """Register the account's tools for Home Assistant's MCP server."""
     storage_id = entry.data[CONF_STORAGE_ID]
     credentials = credential_store(hass, storage_id)
@@ -32,7 +32,11 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
     config = Config.from_dict(await store.async_load())
     session = AccountSession(hass, entry, credentials, tokens, async_get_clientsession(hass))
     shopping = Shopping(config, session, store, get_async_client(hass))
+    entry.runtime_data = shopping
     entry.async_on_unload(async_register_api(hass, PyaterochkaAPI(hass, shopping)))
+    entry.async_create_background_task(
+        hass, shopping.async_initialize_delivery(), "load Pyaterochka delivery",
+    )
 
 
 async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
