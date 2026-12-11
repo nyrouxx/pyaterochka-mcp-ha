@@ -31,17 +31,21 @@ CLIENT_ID = "tc5_mob"
 REDIRECT_URI = "ru.x5.asl://redirect"
 ALLOWED_HOSTS = {"gw-cmdm.x5.ru", "id.x5.ru"}
 SMS_PAGES = {"sms-check", "code-check", "idp-sms-check"}
+MARKETING_PAGE = "marketing-agreement-update"
 KNOWN_PAGES = SMS_PAGES | {
     "start-page", "auth-call", "mobile-id", "pending", "error", "info",
     "login-page-expired", "register", "pd-agreement", "idp-pd-agreement",
-    "marketing-agreement-update", "enrich", "idp-enrich", "email-verification-page",
+    MARKETING_PAGE, "enrich", "idp-enrich", "email-verification-page",
     "webauthn-authenticate", "webauthn-register",
 }
 REDIRECTS = {301, 302, 303, 307, 308}
 HTTP_TIMEOUT = aiohttp.ClientTimeout(total=20)
 MAX_RESPONSE = 512 * 1024
 PAGE_ID = re.compile(r'''(?:["']pageId["']\s*:|kcContext\.pageId\s*=)\s*["']([a-z-]+)(?:\.ftl)?["']''')
-LOGIN_ACTION = re.compile(r'''["']?loginAction["']?\s*:\s*["']([^"']+)''')
+FORM_ACTIONS = {
+    name: re.compile(rf'''["']{name}["']\s*:\s*["']([^"']+)''')
+    for name in ("loginAction", "registrationAction")
+}
 ERROR_SUMMARY = re.compile(r'''["']summary["']\s*:\s*["']([^"']+)''')
 TRACE_ID = re.compile(r"[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}", re.IGNORECASE)
 # Match documented themes/error texts without putting the upstream response in logs.
@@ -109,8 +113,8 @@ class Response:
     def success(self) -> bool:
         return 200 <= self.status < 300
 
-    def action(self) -> str:
-        match = LOGIN_ACTION.search(self.text)
+    def action(self, field: str = "loginAction") -> str:
+        match = FORM_ACTIONS[field].search(self.text)
         if not match:
             raise LoginError("unexpected_response")
         value = html.unescape(match[1]).replace("\\u0026", "&").replace("\\/", "/")
@@ -179,8 +183,14 @@ async def _follow(client: aiohttp.ClientSession, response: Response, *, from_pos
     raise LoginError("unexpected_response")
 
 
-async def _post_form(client: aiohttp.ClientSession, page: Response, data: dict[str, str]) -> Response:
-    action = page.action()
+async def _post_form(
+    client: aiohttp.ClientSession,
+    page: Response,
+    data: dict[str, str],
+    *,
+    action_field: str = "loginAction",
+) -> Response:
+    action = page.action(action_field)
     origin = str(URL(page.url).origin())
     if URL(action).origin() != URL(origin):
         raise LoginError("unexpected_response")
@@ -269,9 +279,11 @@ class PhoneLogin:
         self.page = page
         self.expires = time.monotonic() + 600
 
-    async def verify(self, code: str) -> dict[str, Any]:
+    async def verify(self, code: str) -> dict[str, Any] | None:
         if self.page is None or time.monotonic() >= self.expires:
             raise LoginError("expired")
+        if self.page.page not in SMS_PAGES:
+            raise LoginError("unexpected_response")
         code = code.strip()
         if not re.fullmatch(r"[0-9]{4}", code):
             raise LoginError("invalid_code_format", retry_code=True)
@@ -279,6 +291,29 @@ class PhoneLogin:
             "mobile_phone": self.phone, "rememberMe": "on", "code": code,
             **{f"code{i}": digit for i, digit in enumerate(code, 1)},
         })
+        if result.success and result.page == MARKETING_PAGE:
+            result.action("registrationAction")
+            self.page = result
+            return None
+        if result.status in {200, 400, 401} and result.page in SMS_PAGES:
+            self.page = result
+            raise LoginError("invalid_code", retry_code=True)
+        return await self._exchange(result, "sms_verify")
+
+    async def submit_marketing(self, allow: bool) -> dict[str, Any]:
+        if self.page is None or time.monotonic() >= self.expires:
+            raise LoginError("expired")
+        if self.page.page != MARKETING_PAGE:
+            raise LoginError("unexpected_response")
+        result = await _post_form(
+            self.client,
+            self.page,
+            {"permission_marketing": "true" if allow else "false"},
+            action_field="registrationAction",
+        )
+        return await self._exchange(result, "marketing_agreement")
+
+    async def _exchange(self, result: Response, step: str) -> dict[str, Any]:
         if result.location and _callback(result.location):
             query = parse_qs(urlsplit(result.location).query)
             if query.get("state") != [self.state] or len(query.get("code", [])) != 1:
@@ -292,10 +327,7 @@ class PhoneLogin:
             if not tokens.success:
                 raise tokens.failure("token_exchange")
             return _credentials(tokens.json())
-        if result.status in {200, 400, 401} and result.page in SMS_PAGES:
-            self.page = result
-            raise LoginError("invalid_code", retry_code=True)
-        raise result.failure("sms_verify")
+        raise result.failure(step)
 
 
 def credential_store(hass: HomeAssistant, storage_id: str) -> Store[dict[str, Any]]:

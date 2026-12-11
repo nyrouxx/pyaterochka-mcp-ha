@@ -20,6 +20,9 @@ CODE_SCHEMA = vol.Schema({
         type=TextSelectorType.PASSWORD, autocomplete="one-time-code",
     )),
 })
+MARKETING_SCHEMA = vol.Schema({
+    vol.Required("allow_marketing", default=False): bool,
+})
 
 
 class PyaterochkaConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
@@ -72,6 +75,28 @@ class PyaterochkaConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         except BaseException:
             await self._close_login()
             raise
+        if tokens is None:
+            return await self.async_step_marketing()
+        return await self._save_tokens(tokens)
+
+    async def async_step_marketing(self, user_input=None):
+        """Send the user's choice about X5 ID marketing messages."""
+        if self._login is None:
+            return await self.async_step_phone()
+        if user_input is None:
+            return self.async_show_form(step_id="marketing", data_schema=MARKETING_SCHEMA)
+
+        try:
+            tokens = await self._login.submit_marketing(user_input["allow_marketing"])
+        except LoginError as error:
+            await self._close_login()
+            return self._phone_error(error)
+        except BaseException:
+            await self._close_login()
+            raise
+        return await self._save_tokens(tokens)
+
+    async def _save_tokens(self, tokens):
         await self._close_login()
 
         if self.context.get("source") == config_entries.SOURCE_REAUTH:

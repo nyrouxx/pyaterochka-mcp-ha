@@ -10,6 +10,11 @@
         "title": "Confirm sign-in",
         "description": "Enter the four-digit code from X5 ID. To request a new code, start sign-in again.",
         "data": {"code": "SMS code"}
+      },
+      "marketing": {
+        "title": "X5 ID marketing messages",
+        "description": "X5 ID asks whether you want marketing messages. Leave the switch off and continue to decline. [Read the X5 ID consent form](https://id.x5.ru/viewer/marketing_communications.html).",
+        "data": {"allow_marketing": "Allow X5 ID marketing messages"}
       }
     },
     "error": {
