@@ -14,8 +14,10 @@ import secrets
 import time
 from typing import Any
 from urllib.parse import parse_qs, urlencode, urljoin, urlsplit
+from uuid import uuid4
 
 import aiohttp
+import httpx2 as httpx
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.storage import Store
@@ -23,6 +25,7 @@ from yarl import URL
 
 from .const import DOMAIN
 from .errors import PyaterochkaAuthError
+from .session import cookie_jar, cookie_records
 
 _LOGGER = logging.getLogger(__name__)
 ISSUER = "https://id.x5.ru/auth/realms/ssox5id"
@@ -148,11 +151,35 @@ class Response:
         return LoginError("x5_error", detail=detail)
 
 
-async def _request(client: aiohttp.ClientSession, method: str, url: str, **kwargs: Any) -> Response:
+def _capture_cookies(cookies: httpx.Cookies, response: aiohttp.ClientResponse) -> None:
+    headers = response.headers.getall("Set-Cookie", [])
+    if headers and response.status < 400:
+        cookies.extract_cookies(httpx.Response(
+            response.status,
+            headers=[("Set-Cookie", value) for value in headers],
+            request=httpx.Request(response.method, str(response.url)),
+        ))
+
+
+async def _request(
+    client: aiohttp.ClientSession,
+    method: str,
+    url: str,
+    *,
+    cookies: httpx.Cookies | None = None,
+    **kwargs: Any,
+) -> Response:
+    url = _safe_url(url)
+    if cookies is not None:
+        request = httpx.Request(method, url, headers=kwargs.pop("headers", None))
+        cookies.set_cookie_header(request)
+        kwargs["headers"] = dict(request.headers)
     try:
         async with client.request(
-            method, _safe_url(url), allow_redirects=False, timeout=HTTP_TIMEOUT, **kwargs
+            method, url, allow_redirects=False, timeout=HTTP_TIMEOUT, **kwargs
         ) as raw:
+            if cookies is not None:
+                _capture_cookies(cookies, raw)
             if raw.status in REDIRECTS:
                 return Response(raw.status, str(raw.url), raw.headers.get("Location"), "")
             data = bytearray()
@@ -200,8 +227,10 @@ async def _post_form(
     return await _follow(client, response, from_post=True)
 
 
-async def _token_endpoint(client: aiohttp.ClientSession) -> str:
-    discovery = await _request(client, "GET", DISCOVERY)
+async def _token_endpoint(
+    client: aiohttp.ClientSession, *, cookies: httpx.Cookies | None = None
+) -> str:
+    discovery = await _request(client, "GET", DISCOVERY, cookies=cookies)
     if not discovery.success:
         raise discovery.failure("discovery")
     endpoint = discovery.json().get("token_endpoint")
@@ -223,6 +252,7 @@ def _credentials(payload: dict[str, Any], previous: dict[str, Any] | None = None
     except (TypeError, ValueError, OverflowError):
         raise LoginError("unexpected_response") from None
     return {
+        "account_session_id": previous.get("account_session_id") or uuid4().hex,
         "access_token": access,
         "refresh_token": refresh,
         "expires_at": now + access_ttl,
@@ -237,7 +267,10 @@ class PhoneLogin:
     """One phone/SMS attempt with a private cookie jar and PKCE state."""
 
     def __init__(self) -> None:
-        self.client = aiohttp.ClientSession(timeout=HTTP_TIMEOUT)
+        self.cookies = cookie_jar()
+        trace = aiohttp.TraceConfig()
+        trace.on_request_end.append(self._capture_login_cookies)
+        self.client = aiohttp.ClientSession(timeout=HTTP_TIMEOUT, trace_configs=[trace])
         self.verifier = secrets.token_urlsafe(64)
         self.state = secrets.token_urlsafe(32)
         self.phone = ""
@@ -246,6 +279,9 @@ class PhoneLogin:
 
     async def close(self) -> None:
         await self.client.close()
+
+    async def _capture_login_cookies(self, _client, _context, params) -> None:
+        _capture_cookies(self.cookies, params.response)
 
     async def start(self, phone: str) -> None:
         self.phone = _phone_for_form(phone)
@@ -326,7 +362,9 @@ class PhoneLogin:
             })
             if not tokens.success:
                 raise tokens.failure("token_exchange")
-            return _credentials(tokens.json())
+            credentials = _credentials(tokens.json())
+            credentials["cookies"] = cookie_records(self.cookies)
+            return credentials
         raise result.failure(step)
 
 
@@ -364,8 +402,9 @@ class AccountSession:
             expiry = self.tokens.get("refresh_expires_at", 0)
             if not self.signed_in or (expiry and expiry <= now):
                 self._reauth()
-            endpoint = await _token_endpoint(self.http_client)
-            response = await _request(self.http_client, "POST", endpoint, data={
+            cookies = cookie_jar(self.tokens.get("cookies"))
+            endpoint = await _token_endpoint(self.http_client, cookies=cookies)
+            response = await _request(self.http_client, "POST", endpoint, cookies=cookies, data={
                 "grant_type": "refresh_token", "client_id": CLIENT_ID,
                 "refresh_token": self.tokens["refresh_token"],
             })
@@ -374,6 +413,7 @@ class AccountSession:
                     self._reauth()
                 raise response.failure("token_refresh")
             tokens = _credentials(response.json(), self.tokens)
+            tokens["cookies"] = cookie_records(cookies)
             await self.store.async_save(tokens)
             self.tokens = tokens
             return tokens["access_token"]

@@ -9,7 +9,6 @@ import math
 from dataclasses import dataclass
 from decimal import Decimal, InvalidOperation
 from typing import Any
-from urllib.parse import urlsplit
 
 import httpx2 as httpx
 
@@ -33,6 +32,7 @@ from .security import (
     validate_payment_url,
     validate_reason_code,
 )
+from .session import DELIVERY_SESSION_HEADERS, is_delivery_api
 
 DEFAULT_HEADERS = {
     "Accept": "application/json, text/plain, */*",
@@ -49,14 +49,11 @@ ADDRESS_DETAIL_KEYS = {
     "city",
     "region",
 }
-DELIVERY_API_HOST = "5d.5ka.ru"
 SESSION_HEADERS = {
     "authorization",
     "cookie",
     "proxy-authorization",
-    "x-authorization",
-    "x-session-id",
-}
+} | DELIVERY_SESSION_HEADERS
 
 
 def _amount(value: Any) -> float | None:
@@ -820,10 +817,7 @@ class PyaterochkaClient:
             raise PyaterochkaConfigError(
                 f"Endpoint {name!r} points outside the allowed 5ka.ru HTTPS domain."
             )
-        destination = urlsplit(url)
-        requires_token = destination.hostname == DELIVERY_API_HOST and destination.path.startswith(
-            "/api/"
-        )
+        requires_token = is_delivery_api(httpx.URL(url))
         method = spec["method"]
         query = dict(spec.get("query") or {})
         query.update({k: v for k, v in (params or {}).items() if v is not None})
