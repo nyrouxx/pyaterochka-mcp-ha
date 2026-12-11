@@ -25,7 +25,7 @@ from .const import DOMAIN
 from .errors import PyaterochkaAuthError
 
 _LOGGER = logging.getLogger(__name__)
-ISSUER = "https://gw-cmdm.x5.ru/auth/realms/ssox5id"
+ISSUER = "https://id.x5.ru/auth/realms/ssox5id"
 DISCOVERY = f"{ISSUER}/.well-known/openid-configuration"
 CLIENT_ID = "tc5_mob"
 REDIRECT_URI = "ru.x5.asl://redirect"
