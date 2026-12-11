@@ -105,7 +105,6 @@ class Config:
     store_id: str | None = None
     mode: str = "delivery"
     base_urls: dict[str, str] = field(default_factory=lambda: dict(DEFAULT_BASE_URLS))
-    headers: dict[str, str] = field(default_factory=dict)
     location: Location = field(default_factory=Location)
     active_delivery: SavedAddress | None = None
     delivery_from_account: bool = False

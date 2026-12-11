@@ -173,8 +173,7 @@ class Shopping:
         self.config = Config.from_dict(config.to_dict())
 
     async def _with_client(self, config: Config, operation):
-        config.headers["authorization"] = "Bearer " + await self.session.access_token()
-        return await operation(PyaterochkaClient(config, self.http_client))
+        return await operation(PyaterochkaClient(config, self.http_client, self.session))
 
     async def async_initialize_delivery(self, *, refresh: bool = False) -> None:
         """Synchronize the delivery address and store without changing the cart."""

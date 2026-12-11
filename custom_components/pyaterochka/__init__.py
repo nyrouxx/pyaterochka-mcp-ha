@@ -2,13 +2,15 @@
 
 from typing import Any
 
+import httpx2 as httpx
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ConfigEntryAuthFailed
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
-from homeassistant.helpers.httpx_client import get_async_client
+from homeassistant.helpers.httpx_client import DEFAULT_LIMITS, SERVER_SOFTWARE
 from homeassistant.helpers.llm import async_register_api
 from homeassistant.helpers.storage import Store
+from homeassistant.util.ssl import get_default_context
 
 from .auth import AccountSession, credential_store
 from .config import Config
@@ -31,7 +33,13 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry[Shopping]) -
     store = _shopping_store(hass, storage_id)
     config = Config.from_dict(await store.async_load())
     session = AccountSession(hass, entry, credentials, tokens, async_get_clientsession(hass))
-    shopping = Shopping(config, session, store, get_async_client(hass))
+    delivery_http = httpx.AsyncClient(
+        verify=get_default_context(),
+        limits=DEFAULT_LIMITS,
+        headers={"User-Agent": SERVER_SOFTWARE},
+    )
+    entry.async_on_unload(delivery_http.aclose)
+    shopping = Shopping(config, session, store, delivery_http)
     entry.runtime_data = shopping
     entry.async_on_unload(async_register_api(hass, PyaterochkaAPI(hass, shopping)))
     entry.async_create_background_task(

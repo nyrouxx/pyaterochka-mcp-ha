@@ -9,9 +9,11 @@ import math
 from dataclasses import dataclass
 from decimal import Decimal, InvalidOperation
 from typing import Any
+from urllib.parse import urlsplit
 
 import httpx2 as httpx
 
+from .auth import AccountSession
 from .checkout_guard import to_kopecks
 from .config import Config, SavedAddress
 from .endpoints import resolve_endpoint
@@ -47,22 +49,13 @@ ADDRESS_DETAIL_KEYS = {
     "city",
     "region",
 }
-CATALOG_ENDPOINTS = {
-    "find_store",
-    "address_suggest",
-    "address_geocode",
-    "categories",
-    "search",
-    "category_products",
-    "product",
-}
-CATALOG_EXCLUDED_HEADERS = {
+DELIVERY_API_HOST = "5d.5ka.ru"
+SESSION_HEADERS = {
     "authorization",
+    "cookie",
+    "proxy-authorization",
     "x-authorization",
     "x-session-id",
-    "x-capabilities",
-    "x-attributes",
-    "x-attributes-package",
 }
 
 
@@ -792,9 +785,12 @@ def normalize_cart(raw: Any) -> dict[str, Any]:
 
 
 class PyaterochkaClient:
-    def __init__(self, config: Config, http_client: httpx.AsyncClient) -> None:
+    def __init__(
+        self, config: Config, http_client: httpx.AsyncClient, session: AccountSession
+    ) -> None:
         self.config = config
         self._client = http_client
+        self._session = session
 
     def _variables(self, extra: dict[str, Any] | None = None) -> dict[str, Any]:
         values = {
@@ -819,34 +815,40 @@ class PyaterochkaClient:
         json_body: Any | None = None,
     ) -> Any:
         spec = resolve_endpoint(self.config, name, self._variables(variables))
-        if not allowed_5ka_url(str(spec["url"])):
+        url = spec["url"]
+        if not allowed_5ka_url(url):
             raise PyaterochkaConfigError(
                 f"Endpoint {name!r} points outside the allowed 5ka.ru HTTPS domain."
             )
+        destination = urlsplit(url)
+        requires_token = destination.hostname == DELIVERY_API_HOST and destination.path.startswith(
+            "/api/"
+        )
         method = spec["method"]
         query = dict(spec.get("query") or {})
         query.update({k: v for k, v in (params or {}).items() if v is not None})
         body = json_body if json_body is not None else spec.get("json")
-        headers = {str(k): str(v) for k, v in (spec.get("headers") or {}).items()}
-        request_headers = {**DEFAULT_HEADERS, **self.config.headers, **headers}
-        if name in CATALOG_ENDPOINTS:
-            request_headers = {
-                key: value
-                for key, value in request_headers.items()
-                if key.lower() not in CATALOG_EXCLUDED_HEADERS
-            }
+        request_headers = dict(DEFAULT_HEADERS)
+        request_headers.update(
+            (str(key), str(value))
+            for key, value in (spec.get("headers") or {}).items()
+            if str(key).lower() not in SESSION_HEADERS
+        )
         can_retry = method in {"GET", "HEAD", "OPTIONS"}
         attempts = 3 if can_retry else 1
+        token = await self._session.access_token() if requires_token else None
+        token_refreshed = False
 
         for attempt in range(attempts):
+            if token is not None:
+                request_headers["Authorization"] = f"Bearer {token}"
             try:
-                assert self._client is not None
                 async with self._client.stream(
                     method,
-                    spec["url"],
+                    url,
                     params=query or None,
                     json=body,
-                    headers=request_headers or None,
+                    headers=request_headers,
                     timeout=20,
                     follow_redirects=False,
                 ) as streamed:
@@ -873,6 +875,10 @@ class PyaterochkaClient:
                 ) from exc
 
             if response_status == 401:
+                if token is not None and not token_refreshed and attempt + 1 < attempts:
+                    token = await self._session.access_token(rejected_token=token)
+                    token_refreshed = True
+                    continue
                 raise PyaterochkaAuthError(
                     f"Pyaterochka rejected {name} with HTTP 401."
                 )

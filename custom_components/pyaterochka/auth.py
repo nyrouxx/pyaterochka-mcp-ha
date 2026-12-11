@@ -350,11 +350,17 @@ class AccountSession:
     def signed_in(self) -> bool:
         return bool(self.tokens.get("refresh_token")) and not self.requires_login
 
-    async def access_token(self) -> str:
+    async def access_token(self, *, rejected_token: str | None = None) -> str:
         async with self.lock:
             now = time.time()
-            if not self.requires_login and self.tokens.get("access_token") and self.tokens.get("expires_at", 0) > now + 30:
-                return self.tokens["access_token"]
+            token = self.tokens.get("access_token")
+            if (
+                not self.requires_login
+                and token
+                and token != rejected_token
+                and self.tokens.get("expires_at", 0) > now + 30
+            ):
+                return token
             expiry = self.tokens.get("refresh_expires_at", 0)
             if not self.signed_in or (expiry and expiry <= now):
                 self._reauth()
