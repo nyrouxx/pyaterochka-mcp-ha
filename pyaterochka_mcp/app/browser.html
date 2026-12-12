@@ -2,31 +2,97 @@
 <html lang="ru">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="viewport" content="width=device-width, initial-scale=1, interactive-widget=resizes-content">
   <title>Chromium в Home Assistant</title>
   <style>
-    body { margin: 0; font: 16px system-ui, sans-serif; background: #18211c; color: white; }
-    p { margin: 0; padding: 0.75rem; }
-    #screen { height: calc(100dvh - 3rem); }
+    body { margin: 0; height: 100dvh; display: flex; flex-direction: column; font: 16px system-ui, sans-serif; background: #18211c; color: white; }
+    header { padding: .5rem; background: #23332a; }
+    p { margin: 0 0 .45rem; }
+    .controls, form { display: flex; gap: .4rem; flex-wrap: wrap; align-items: center; }
+    button, input { min-height: 2.75rem; box-sizing: border-box; border: 1px solid #6c8374; border-radius: .4rem; padding: .3rem .4rem; font: inherit; }
+    button { background: #304b3b; color: white; cursor: pointer; }
+    button:disabled { opacity: .55; }
+    a { color: #d3efde; padding: .5rem .3rem; }
+    form { margin-top: .5rem; }
+    form[hidden] { display: none; }
+    input { flex: 1; min-width: 8rem; }
+    #screen { flex: 1; min-height: 0; }
   </style>
 </head>
 <body>
-  <p id="status" role="status">Подключение к Chromium…</p>
+  <header>
+    <p id="status" role="status">Подключение к Chromium…</p>
+    <div class="controls">
+      <a href="./">Панель</a>
+      <button id="keyboard" type="button" aria-controls="text-entry" aria-expanded="false" disabled>Клавиатура</button>
+      <button type="button" data-key="Backspace" aria-label="Стереть символ" disabled>Стереть</button>
+      <button type="button" data-key="Tab" disabled>Tab</button>
+      <button type="button" data-key="Enter" disabled>Enter</button>
+    </div>
+    <form id="text-entry" hidden>
+      <input id="remote-text" type="text" placeholder="Текст для поля в Chromium" aria-label="Текст для поля в Chromium"
+             autocomplete="off" autocapitalize="off" spellcheck="false" maxlength="512">
+      <button type="submit">Ввести</button>
+    </form>
+  </header>
   <div id="screen"></div>
   <script type="module">
     import RFB from "./novnc/core/rfb.js";
+    import keysyms from "./novnc/core/input/keysymdef.js";
 
     const status = document.querySelector("#status");
     const screen = document.querySelector("#screen");
+    const keyboard = document.querySelector("#keyboard");
+    const form = document.querySelector("#text-entry");
+    const input = document.querySelector("#remote-text");
+    const keyButtons = document.querySelectorAll("[data-key]");
+    const specialKeys = {Backspace: 0xff08, Tab: 0xff09, Enter: 0xff0d};
     const url = new URL("./display", location.href);
     url.protocol = location.protocol === "https:" ? "wss:" : "ws:";
+    let remote = null;
+
+    function showTextEntry(show) {
+        keyboard.setAttribute("aria-expanded", String(show));
+        form.hidden = !show;
+        if (show) {
+            input.focus();
+        } else {
+            input.value = "";
+            remote?.focus();
+        }
+    }
+
+    keyboard.addEventListener("click", () => showTextEntry(form.hidden));
+    form.addEventListener("submit", event => {
+        event.preventDefault();
+        if (!remote) return;
+        for (const character of input.value) {
+            remote.sendKey(keysyms.lookup(character.codePointAt(0)), null);
+        }
+        showTextEntry(false);
+    });
+    for (const button of keyButtons) {
+        button.addEventListener("click", () => {
+            const key = button.dataset.key;
+            remote?.sendKey(specialKeys[key], key);
+            if (form.hidden) remote?.focus();
+        });
+    }
+
     function connect() {
         const browser = new RFB(screen, url.href);
         browser.scaleViewport = true;
         browser.addEventListener("connect", () => {
-            status.textContent = "Chromium на Home Assistant. Войди в Пятёрочку в этом окне.";
+            remote = browser;
+            status.textContent = "На телефоне коснись поля в Chromium и нажми «Клавиатура».";
+            keyboard.disabled = false;
+            for (const button of keyButtons) button.disabled = false;
         });
         browser.addEventListener("disconnect", () => {
+            remote = null;
+            showTextEntry(false);
+            keyboard.disabled = true;
+            for (const button of keyButtons) button.disabled = true;
             status.textContent = "Ожидаю запуска Chromium…";
             setTimeout(connect, 3000);
         });

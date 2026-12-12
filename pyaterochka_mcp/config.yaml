@@ -1,5 +1,5 @@
 name: MCP Пятёрочки
-version: 0.4.0
+version: 0.4.1
 slug: pyaterochka_mcp
 description: Chromium на Home Assistant и инструменты MCP для Пятёрочки
 url: https://github.com/nyrouxx/pyaterochka-mcp-ha

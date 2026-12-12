@@ -859,8 +859,7 @@ class PyaterochkaClient:
             if response_status in (401, 403):
                 raise PyaterochkaAuthError(
                     f"Pyaterochka rejected {name} with HTTP {response_status}. "
-                    "Reconnect X5 ID in the add-on panel. If this repeats, the "
-                    "X5 API may not accept the mobile OAuth token for this route."
+                    "Check the X5 ID session on 5ka.ru."
                 )
             if 300 <= response_status < 400:
                 raise PyaterochkaApiError(

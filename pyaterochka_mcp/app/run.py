@@ -13,14 +13,13 @@ from urllib.parse import urlsplit, urlunsplit
 import uvicorn
 from starlette.applications import Starlette
 from starlette.requests import Request
-from starlette.responses import FileResponse, HTMLResponse, JSONResponse
+from starlette.responses import FileResponse, JSONResponse
 from starlette.routing import Mount, Route, WebSocketRoute
 from starlette.staticfiles import StaticFiles
 from starlette.websockets import WebSocket, WebSocketDisconnect, WebSocketState
 
 from chrome import Chrome, ChromeError, ChromeTransport, VNC_PORT, forward_to_core
 from hass_mcp import HA_PATH, build_ha_mcp
-from x5_auth import apply_session, logout, start_login, status, verify_login
 from pyaterochka_mcp import server
 
 INGRESS_PORT = int(os.environ.get("INGRESS_PORT", "8099"))
@@ -59,13 +58,13 @@ async def pyaterochka_open_browser() -> dict:
 
 
 async def panel(_: Request):
-    page = Path(__file__).with_name("panel.html").read_text(encoding="utf-8")
-    page = page.replace("__SIGNED_IN__", "true" if status()["signed_in"] else "false")
-    return HTMLResponse(page)
+    return FileResponse(Path(__file__).with_name("panel.html"), headers={"Cache-Control": "no-store"})
 
 
 async def health(_: Request):
-    return JSONResponse({"ok": True, **status(), **BROWSER.status()})
+    with suppress(ChromeError):
+        await BROWSER.refresh_session()
+    return JSONResponse({"ok": True, **BROWSER.status()}, headers={"Cache-Control": "no-store"})
 
 
 async def browser_panel(_: Request):
@@ -106,35 +105,6 @@ async def display(websocket: WebSocket):
         writer.close()
         with suppress(OSError):
             await writer.wait_closed()
-
-
-async def auth_start(request: Request):
-    try:
-        body = await request.json()
-        flow_id = await start_login(str(body.get("phone") or ""))
-        return JSONResponse({"ok": True, "flow_id": flow_id, "message": "SMS sent."})
-    except (ValueError, KeyError) as exc:
-        return JSONResponse({"ok": False, "error": str(exc)}, status_code=400)
-    except Exception as exc:  # noqa: BLE001
-        LOGGER.error("Не удалось начать вход X5 ID (%s)", type(exc).__name__)
-        return JSONResponse({"ok": False, "error": "Не удалось связаться с X5 ID."}, status_code=502)
-
-
-async def auth_verify(request: Request):
-    try:
-        body = await request.json()
-        await verify_login(str(body.get("flow_id") or ""), str(body.get("code") or ""))
-        return JSONResponse({"ok": True, **status()})
-    except ValueError as exc:
-        return JSONResponse({"ok": False, "error": str(exc)}, status_code=400)
-    except Exception as exc:  # noqa: BLE001
-        LOGGER.error("Не удалось завершить вход X5 ID (%s)", type(exc).__name__)
-        return JSONResponse({"ok": False, "error": "X5 ID не завершил вход. Попробуй запросить новый код."}, status_code=502)
-
-
-async def auth_logout(_: Request):
-    await logout()
-    return JSONResponse({"ok": True, **status()})
 
 
 async def announce_ha_mcp(token: str) -> None:
@@ -185,11 +155,8 @@ def native_bridge_options() -> tuple[str, str] | None:
 
 @asynccontextmanager
 async def lifespan(application: Starlette):
-    # HTTPX info logs contain complete OAuth URLs, including session parameters.
     logging.getLogger("httpx").setLevel(logging.WARNING)
     logging.getLogger("httpcore").setLevel(logging.WARNING)
-    server.set_session_provider(apply_session)
-    server.set_session_status_provider(lambda: status()["signed_in"])
     server.set_browser_transport(lambda: ChromeTransport(BROWSER), BROWSER.status)
     application.state.mcp_token = load_mcp_token()
     try:
@@ -240,9 +207,6 @@ app = Starlette(routes=[
     *ha_app.routes,
     Route("/", panel),
     Route("/healthz", health),
-    Route("/auth/start", auth_start, methods=["POST"]),
-    Route("/auth/verify", auth_verify, methods=["POST"]),
-    Route("/auth/logout", auth_logout, methods=["POST"]),
     Route("/browser", browser_panel),
     WebSocketRoute("/display", display),
     Mount("/novnc", app=StaticFiles(directory="/usr/share/novnc", check_dir=False)),

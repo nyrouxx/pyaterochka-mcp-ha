@@ -1,122 +1,68 @@
 <!doctype html>
-<html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>MCP Пятёрочки · Home Assistant</title>
-<style>
-:root{color-scheme:light;--green:#176b45;--ink:#17231d;--muted:#65736b;--line:#e2e9e4;--canvas:#f3f7f4}*{box-sizing:border-box}body{margin:0;background:var(--canvas);color:var(--ink);font:16px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif}.wrap{width:min(720px,calc(100% - 28px));margin:32px auto}.card{background:#fff;border:1px solid var(--line);border-radius:16px;padding:24px;margin:16px 0}h1{font-size:clamp(28px,5vw,38px);margin:8px 0}h2{font-size:21px;margin:0 0 6px}.muted{color:var(--muted)}label{display:block;font-weight:650;margin:14px 0 5px}input{width:100%;border:1px solid #becbc1;border-radius:9px;padding:12px;font:inherit}.row{display:flex;gap:10px;align-items:end}.row>div{flex:1}.btn{border:0;border-radius:9px;padding:12px 17px;background:var(--green);color:white;font:650 15px system-ui;cursor:pointer}.btn.secondary{background:#edf3ee;color:#164d32;border:1px solid var(--line)}.btn:disabled{opacity:.55}.status{border-radius:9px;padding:12px;margin-top:14px;background:#eef3ef;white-space:pre-wrap}.ok{background:#e8f5eb;color:#205d34}.error{background:#fff0ee;color:#8e2222}.hidden{display:none!important}.note{font-size:13px;color:var(--muted)}@media(max-width:600px){.wrap{margin:16px auto}.card{padding:18px}.row{display:block}.row .btn{width:100%;margin-top:10px}}
-</style></head>
-<body data-signed-in="__SIGNED_IN__"><main class="wrap">
-<h1>MCP Пятёрочки</h1>
-<section class="card"><h2>Chromium на Home Assistant</h2><p>Открой окно Chromium и войди на 5ka.ru в тот же аккаунт X5 ID. Браузер останется открыт на Home Assistant.</p><a href="./browser">Открыть окно браузера</a></section>
-<section class="card"><h2>Подключение аккаунта</h2><p class="muted">Укажи номер телефона, затем введи код из SMS. Токены сохраняются в закрытом каталоге аддона и обновляются автоматически. Пароли, SMS-коды и cookies в конфигурацию аддона вводить не нужно.</p>
-<div id="phone_step"><label for="phone">Телефон</label><div class="row"><div><input id="phone" type="tel" autocomplete="tel" placeholder="+7 900 123-45-67"></div><button id="send" class="btn">Получить код</button></div></div>
-<div id="code_step" class="hidden"><label for="code">Код из SMS</label><div class="row"><div><input id="code" inputmode="numeric" autocomplete="one-time-code" maxlength="4" placeholder="1234"></div><button id="verify" class="btn">Войти</button></div><p class="note">Код отправляется напрямую X5 ID и не записывается в журнал.</p><button id="restart_login" class="btn secondary" type="button">Вернуться к номеру телефона</button></div>
-<div id="result" class="status" role="status" aria-live="polite"></div>
-<div id="signed" class="hidden"><p class="status ok">Аккаунт X5 ID подключён. Токен будет обновляться автоматически.</p><button id="logout" class="btn secondary">Отключить аккаунт</button></div>
-</section><section class="card"><h2>Подключение MCP</h2><p>Интеграция публикует инструменты Пятёрочки через встроенный MCP Home Assistant. Отдельный сетевой порт и список разрешённых HA-пользователей не требуются.</p><p class="note">После обновления аддона проверь «Настройки → Устройства и службы → MCP». Выбор адреса доставки и магазина выполняется доступными инструментами аккаунта, если API Пятёрочки их возвращает.</p><button id="refresh" class="btn secondary">Обновить статус</button><div id="summary" class="status"></div></section>
-</main><script>
-const $ = id => document.getElementById(id);
-let flowId = null;
-let signedIn = document.body.dataset.signedIn === 'true';
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>MCP Пятёрочки · Home Assistant</title>
+  <style>
+    :root { color-scheme: light; color: #17231d; background: #f3f7f4; font: 16px/1.5 system-ui, sans-serif; }
+    main { width: min(720px, calc(100% - 28px)); margin: 24px auto; }
+    section { background: white; border: 1px solid #e2e9e4; border-radius: 16px; padding: 20px; margin: 16px 0; }
+    h1 { font-size: clamp(28px, 5vw, 38px); margin: 8px 0; }
+    h2 { font-size: 21px; margin: 0 0 6px; }
+    p { margin: 8px 0 16px; }
+    a, button { display: inline-block; border: 0; border-radius: 9px; padding: 10px 14px; font: inherit; font-weight: 650; }
+    a { background: #176b45; color: white; text-decoration: none; }
+    button { background: #edf3ee; color: #164d32; cursor: pointer; }
+    #status { background: #edf3ee; border-radius: 9px; padding: 12px; margin: 14px 0 0; }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>MCP Пятёрочки</h1>
+    <section>
+      <h2>Вход в Пятёрочку</h2>
+      <p>Открой Chromium и войди в X5 ID на 5ka.ru. Аддон использует эту сессию для каталога и корзины.</p>
+      <a href="./browser">Открыть окно браузера</a>
+      <button id="refresh" type="button">Обновить статус</button>
+      <p id="status" role="status">Проверяю состояние браузера…</p>
+    </section>
+    <section>
+      <h2>Подключение MCP</h2>
+      <p>В Home Assistant открой «Настройки → Устройства и службы → Обнаружено» и добавь Model Context Protocol Client для MCP Пятёрочки.</p>
+    </section>
+  </main>
+  <script>
+    const statusMessage = document.querySelector('#status');
+    const refresh = document.querySelector('#refresh');
 
-function url(path) {
-    return location.pathname.replace(/\/+$/, '') + '/' + path;
-}
-
-function show(id, text, kind = '') {
-    const element = $(id);
-    element.textContent = text;
-    element.className = 'status ' + kind;
-    element.hidden = !text;
-}
-
-async function post(path, data = {}) {
-    const response = await fetch(url(path), {
-        method: 'POST',
-        headers: {'Content-Type': 'application/json'},
-        body: JSON.stringify(data)
-    });
-    const result = await response.json();
-    if (!response.ok || !result.ok) {
-        throw new Error(result.error || 'Ошибка HTTP ' + response.status);
+    async function refreshStatus() {
+        refresh.disabled = true;
+        try {
+            const base = location.pathname.replace(/\/+$/, '');
+            const response = await fetch(base + '/healthz');
+            if (!response.ok) throw new Error('HTTP ' + response.status);
+            const browser = await response.json();
+            if (!browser.browser_running) {
+                statusMessage.textContent = 'Chromium пока недоступен.';
+            } else if (!browser.browser_tab_ready) {
+                statusMessage.textContent = 'Открой 5ka.ru в Chromium.';
+            } else if (browser.browser_signed_in === true) {
+                statusMessage.textContent = 'Вход в X5 ID подтверждён.';
+            } else if (browser.browser_signed_in === false) {
+                statusMessage.textContent = 'Войди в X5 ID на 5ka.ru в Chromium.';
+            } else {
+                statusMessage.textContent = 'Вкладка открыта. Состояние входа пока недоступно.';
+            }
+        } catch (error) {
+            statusMessage.textContent = 'Не удалось прочитать состояние браузера. Обнови статус.';
+        } finally {
+            refresh.disabled = false;
+        }
     }
-    return result;
-}
 
-function renderLogin(browser) {
-    $('phone_step').classList.toggle('hidden', signedIn || Boolean(flowId));
-    $('code_step').classList.toggle('hidden', signedIn || !flowId);
-    $('signed').classList.toggle('hidden', !signedIn);
-    const account = signedIn ? 'X5 ID подключён.' : 'X5 ID пока не подключён.';
-    const tab = browser && (browser.browser_tab_ready ? ' Вкладка 5ka.ru открыта.' : ' Вкладка 5ka.ru недоступна.');
-    show('summary', account + (tab || ''));
-}
-
-$('send').onclick = async () => {
-    $('send').disabled = true;
-    show('result', 'Запрашиваю SMS-код…');
-    try {
-        const result = await post('auth/start', {phone: $('phone').value});
-        flowId = result.flow_id;
-        renderLogin();
-        $('code').focus();
-        show('result', 'Введи четыре цифры из SMS.', 'ok');
-    } catch (error) {
-        show('result', error.message, 'error');
-    } finally {
-        $('send').disabled = false;
-    }
-};
-
-$('verify').onclick = async () => {
-    $('verify').disabled = true;
-    $('restart_login').disabled = true;
-    show('result', 'Проверяю код…');
-    try {
-        await post('auth/verify', {flow_id: flowId, code: $('code').value});
-        flowId = null;
-        signedIn = true;
-        renderLogin();
-        show('result', '');
-    } catch (error) {
-        show('result', error.message, 'error');
-    } finally {
-        $('code').value = '';
-        $('verify').disabled = false;
-        $('restart_login').disabled = false;
-    }
-};
-
-$('restart_login').onclick = () => {
-    flowId = null;
-    $('code').value = '';
-    renderLogin();
-    show('result', '');
-    $('phone').focus();
-};
-
-$('logout').onclick = async () => {
-    try {
-        await post('auth/logout');
-        signedIn = false;
-        renderLogin();
-        show('result', 'Аккаунт отключён.');
-    } catch (error) {
-        show('result', error.message, 'error');
-    }
-};
-
-$('refresh').onclick = async () => {
-    try {
-        const response = await fetch(url('healthz'));
-        const status = await response.json();
-        if (!response.ok || !status.ok) throw new Error('HTTP ' + response.status);
-        signedIn = status.signed_in;
-        if (signedIn) flowId = null;
-        renderLogin(status);
-    } catch (error) {
-        show('summary', 'Статус недоступен: ' + error.message, 'error');
-    }
-};
-
-renderLogin();
-</script></body></html>
+    refresh.addEventListener('click', refreshStatus);
+    refreshStatus();
+  </script>
+</body>
+</html>

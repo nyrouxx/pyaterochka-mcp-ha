@@ -5,7 +5,7 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     PYATEROCHKA_MCP_CONFIG_DIR=/config/pyaterochka-mcp
 
-RUN apk add --no-cache chromium novnc openbox su-exec x11vnc xvfb \
+RUN apk add --no-cache chromium novnc openbox su-exec tigervnc \
     && adduser -D browser \
     && mkdir -p /app /config/pyaterochka-mcp /data \
     && chmod 700 /config/pyaterochka-mcp

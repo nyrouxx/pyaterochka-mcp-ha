@@ -162,8 +162,6 @@ def _require_mutable_config(config: Config) -> None:
 
 
 async def _with_client(config: Config, fn):
-    if _session_provider is not None:
-        await _session_provider(config)
     client = (
         PyaterochkaClient(config) if _browser_transport is None
         else PyaterochkaClient(config, transport=_browser_transport())
@@ -172,20 +170,8 @@ async def _with_client(config: Config, fn):
         return await fn(client)
 
 
-_session_provider = None
-_session_status_provider = None
 _browser_transport = None
 _browser_status = None
-
-
-def set_session_provider(provider) -> None:
-    global _session_provider
-    _session_provider = provider
-
-
-def set_session_status_provider(provider) -> None:
-    global _session_status_provider
-    _session_status_provider = provider
 
 
 def set_browser_transport(transport, status) -> None:
@@ -198,13 +184,18 @@ def set_browser_transport(transport, status) -> None:
 def pyaterochka_status() -> dict[str, Any]:
     """Show local setup state. Read-only; call this before shopping."""
     config = load_config()
+    browser_status = _browser_status() if _browser_status is not None else {}
     session_ready = (
-        bool(_session_status_provider())
-        if _session_status_provider is not None
+        bool(browser_status.get("browser_signed_in"))
+        if _browser_transport is not None
         else config.has_x5id_session()
     )
-    browser_status = _browser_status() if _browser_status is not None else {}
     browser_ready = browser_status.get("browser_tab_ready", True)
+    sign_in = (
+        "Sign in to X5 ID on 5ka.ru in the add-on browser."
+        if _browser_transport is not None
+        else "Complete X5 ID phone/SMS login to establish an account session."
+    )
     return _ok(
         store_id=config.store_id,
         mode=config.mode,
@@ -219,7 +210,7 @@ def pyaterochka_status() -> dict[str, Any]:
             None
             if session_ready
             else {
-                "steps": ["Open the add-on panel and complete X5 ID phone/SMS login."],
+                "steps": [sign_in],
             }
         ),
         known_cart_routes=True,
@@ -235,7 +226,7 @@ def pyaterochka_status() -> dict[str, Any]:
             else None
             if session_ready and config.store_id
             else (
-                "Complete X5 ID phone/SMS login in the add-on panel."
+                sign_in
                 if not session_ready
                 else "Select the delivery address and store with the address/store tools."
             )

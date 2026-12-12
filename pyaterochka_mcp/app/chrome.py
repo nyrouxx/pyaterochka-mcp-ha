@@ -23,7 +23,6 @@ CDP = "http://127.0.0.1:9222"
 VNC_PORT = 5900
 X_SOCKET = Path("/tmp/.X11-unix/X99")
 MAX_BODY = 2_000_000
-AUTH_HEADERS = {"authorization", "x-authorization", "x-session-id"}
 NATIVE_ORIGIN = "http://pyaterochka-mcp"
 LOGGER = logging.getLogger(__name__)
 FETCH_SCRIPT = Path(__file__).with_name("fetch.js").read_text(encoding="utf-8")
@@ -47,12 +46,17 @@ class Chrome:
     def __init__(self):
         self.started = False
         self.tab_ready = False
+        self.signed_in = None
         self._processes = []
         self._open_lock = asyncio.Lock()
         self._http = httpx.AsyncClient(base_url=CDP, timeout=2, trust_env=False)
 
     def status(self):
-        return {"browser_running": self.started, "browser_tab_ready": self.tab_ready}
+        return {
+            "browser_running": self.started,
+            "browser_tab_ready": self.tab_ready,
+            "browser_signed_in": self.signed_in,
+        }
 
     async def _spawn(self, *args):
         prefix = ("su-exec", "browser") if os.getuid() == 0 else ()
@@ -65,15 +69,18 @@ class Chrome:
         self._processes.append(process)
 
     async def _start(self):
-        await self._spawn("Xvfb", ":99", "-screen", "0", "1280x800x24", "-nolisten", "tcp")
+        await self._spawn(
+            "Xvnc", ":99", "-geometry", "1280x800", "-depth", "24", "-nolisten", "tcp",
+            "-localhost", "-rfbport", str(VNC_PORT), "-SecurityTypes", "None", "-AlwaysShared",
+        )
         for _ in range(50):
             if X_SOCKET.is_socket():
                 break
             if self._processes[0].returncode is not None:
-                raise ChromeError("Xvfb exited before opening its display.")
+                raise ChromeError("Xvnc exited before opening its display.")
             await asyncio.sleep(0.1)
         else:
-            raise ChromeError("Xvfb did not open a display.")
+            raise ChromeError("Xvnc did not open a display.")
         await self._spawn("openbox")
         await self._spawn(
             shutil.which("chromium") or "chromium-browser",
@@ -82,13 +89,10 @@ class Chrome:
             "--remote-debugging-address=127.0.0.1", "--remote-debugging-port=9222",
             "--user-data-dir=/data/chromium", "--window-size=1280,800", SITE,
         )
-        await self._spawn(
-            "x11vnc", "-display", ":99", "-listen", "127.0.0.1", "-rfbport",
-            str(VNC_PORT), "-nopw", "-forever", "-shared", "-noxdamage",
-        )
 
     async def _stop(self):
         self.started = self.tab_ready = False
+        self.signed_in = None
         for process in reversed(self._processes):
             if process.returncode is None:
                 with suppress(ProcessLookupError):
@@ -106,9 +110,17 @@ class Chrome:
             while True:
                 try:
                     await self._start()
+                    last_tab = None
+                    next_session_check = 0
+                    loop = asyncio.get_running_loop()
                     while all(process.returncode is None for process in self._processes):
                         with suppress(ChromeError):
-                            await self._targets()
+                            tabs = await self._targets()
+                            tab = tabs[0] if tabs else None
+                            if tab and (tab != last_tab or loop.time() >= next_session_check):
+                                await self.refresh_session(tab)
+                                next_session_check = loop.time() + 30
+                            last_tab = tab
                         await asyncio.sleep(3)
                     LOGGER.warning("Процесс браузера или дисплея завершился, перезапускаю.")
                 except (ChromeError, OSError) as exc:
@@ -126,6 +138,7 @@ class Chrome:
             targets = response.json()
         except (httpx.HTTPError, ValueError):
             self.started = self.tab_ready = False
+            self.signed_in = None
             raise ChromeError("The Chromium process is starting or unavailable.") from None
         self.started = True
         tabs = [
@@ -134,7 +147,18 @@ class Chrome:
             and re.fullmatch(r"[a-fA-F0-9]+", target.get("id", ""))
         ]
         self.tab_ready = bool(tabs)
+        if not self.tab_ready:
+            self.signed_in = None
         return tabs
+
+    async def refresh_session(self, tab=None):
+        if tab is None:
+            tabs = await self._targets()
+            if not tabs:
+                return
+            tab = tabs[0]
+        result = await self._evaluate(tab, {}, timeout=8)
+        self.signed_in = result.get("signed_in")
 
     async def open_tab(self):
         async with self._open_lock:
@@ -155,9 +179,12 @@ class Chrome:
         target = httpx.URL(url)
         if not target.path.startswith("/api/"):
             raise ChromeError("Chromium accepts only HTTPS requests to the 5ka.ru API.")
+        auth_route = target.path.lower().startswith(("/api/authv2/", "/api/auth/"))
+        if target.host == "5ka.ru" and auth_route:
+            raise ChromeError("Chromium handles the X5 ID session internally.")
         allowed = {"accept", "content-type"}
         if target.host == "5d.5ka.ru":
-            allowed |= AUTH_HEADERS
+            allowed.add("x-session-id")
         headers = {
             key.lower(): value for key, value in headers.items()
             if key.lower() in allowed and isinstance(value, str)
@@ -165,12 +192,13 @@ class Chrome:
         tabs = await self._targets()
         if not tabs:
             return {"error": "no_tab"}
-        args = json.dumps(
-            {"url": url, "method": method, "headers": headers, "body": body, "limit": MAX_BODY}
-        )
+        args = {"url": url, "method": method, "headers": headers, "body": body, "limit": MAX_BODY}
+        return await self._evaluate(tabs[0], args, timeout=22)
+
+    async def _evaluate(self, tab, args, *, timeout):
         try:
-            async with asyncio.timeout(22), connect(
-                f"ws://127.0.0.1:9222/devtools/page/{tabs[0]}",
+            async with asyncio.timeout(timeout), connect(
+                f"ws://127.0.0.1:9222/devtools/page/{tab}",
                 proxy=None, max_size=3_000_000, close_timeout=1,
             ) as websocket:
                 tree = await cdp(websocket, 1, "Page.getFrameTree")
@@ -179,7 +207,7 @@ class Chrome:
                     "worldName": "pyaterochka",
                 })
                 evaluation = await cdp(websocket, 3, "Runtime.evaluate", {
-                    "expression": f"({FETCH_SCRIPT})({args})",
+                    "expression": f"({FETCH_SCRIPT})({json.dumps(args)})",
                     "contextId": world["executionContextId"],
                     "awaitPromise": True,
                     "returnByValue": True,
