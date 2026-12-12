@@ -60,9 +60,15 @@ class Chrome:
 
     async def _spawn(self, *args):
         prefix = ("su-exec", "browser") if os.getuid() == 0 else ()
+        environment = {
+            "PATH": "/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin",
+            "DISPLAY": ":99",
+            "LANG": "ru_RU.UTF-8",
+        }
+        if timezone := os.environ.get("TZ"):
+            environment["TZ"] = timezone
         process = await asyncio.create_subprocess_exec(
-            *prefix, *args,
-            env={"PATH": "/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin", "DISPLAY": ":99"},
+            *prefix, *args, env=environment,
             stdout=asyncio.subprocess.DEVNULL,
             stderr=asyncio.subprocess.DEVNULL,
         )
@@ -86,6 +92,7 @@ class Chrome:
             shutil.which("chromium") or "chromium-browser",
             "--no-sandbox", "--disable-dev-shm-usage", "--no-first-run",
             "--no-default-browser-check", "--disable-extensions",
+            "--accept-lang=ru-RU,ru,en-US,en",
             "--remote-debugging-address=127.0.0.1", "--remote-debugging-port=9222",
             "--user-data-dir=/data/chromium", "--window-size=1280,800", SITE,
         )
