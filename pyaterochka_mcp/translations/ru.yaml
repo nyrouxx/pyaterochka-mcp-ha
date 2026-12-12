@@ -1,0 +1,7 @@
+configuration:
+  home_assistant_url:
+    name: Адрес Home Assistant
+    description: Адрес Core для подключения интеграции «Пятёрочка» к браузеру.
+  home_assistant_bridge_key:
+    name: Код подключения интеграции «Пятёрочка»
+    description: Скопируй код из настроек интеграции «Пятёрочка», если используешь её инструменты.

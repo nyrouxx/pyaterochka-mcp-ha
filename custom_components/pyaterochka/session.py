@@ -1,4 +1,4 @@
-"""Persist HTTP session data issued by X5 ID and Pyaterochka."""
+"""Manage X5 ID cookies and Pyaterochka session headers."""
 
 from __future__ import annotations
 
@@ -49,15 +49,17 @@ def is_delivery_api(url: httpx.URL) -> bool:
 
 
 class DeliverySession:
-    """Send only cookies and session headers issued by the delivery API."""
+    """Preserve session headers issued by the delivery API through Chrome."""
 
     def __init__(
         self, store: Store[dict[str, Any]], account_session_id: str, data: dict[str, Any]
     ) -> None:
         self.store = store
         self.account_session_id = account_session_id
-        self.saved = data if data.get("account_session_id") == account_session_id else {}
-        self.cookies = cookie_jar(self.saved.get("cookies"))
+        self.saved = (
+            data if data.get("account_session_id") == account_session_id
+            and data.get("transport") == "chrome" else {}
+        )
         self.headers: dict[str, str] = {
             name: value
             for name, value in self.saved.get("headers", {}).items()
@@ -70,7 +72,6 @@ class DeliverySession:
         for name in DELIVERY_SESSION_HEADERS:
             request.headers.pop(name, None)
         if is_delivery_api(request.url):
-            self.cookies.set_cookie_header(request)
             request.headers.update(self.headers)
 
     async def async_capture(self, response: httpx.Response) -> None:
@@ -86,7 +87,6 @@ class DeliverySession:
         ):
             return
         async with self.lock:
-            self.cookies.extract_cookies(response)
             for name in DELIVERY_SESSION_HEADERS:
                 if name in response.headers:
                     value = response.headers[name].strip()
@@ -96,10 +96,10 @@ class DeliverySession:
                         self.headers.pop(name, None)
             data = {
                 "account_session_id": self.account_session_id,
-                "cookies": cookie_records(self.cookies),
+                "transport": "chrome",
                 "headers": dict(self.headers),
             }
-            if data != self.saved and (self.saved or data["headers"] or data["cookies"]):
+            if data != self.saved and (self.saved or self.headers):
                 try:
                     await self.store.async_save(data)
                 except OSError:

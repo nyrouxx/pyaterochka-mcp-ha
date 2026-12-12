@@ -9,6 +9,7 @@ from urllib.parse import urlparse
 
 IDENTIFIER_RE = re.compile(r"^[A-Za-z0-9_-]{1,128}$")
 MAX_ITEM_QUANTITY = 100.0
+MAX_JSON_BYTES = 2_000_000
 MAX_PAYMENT_URL_LENGTH = 8_192
 SENSITIVE_FIELD_PARTS = (
     "token",

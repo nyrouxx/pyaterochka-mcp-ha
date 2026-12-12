@@ -11,6 +11,7 @@ from typing import Annotated, Any, Literal
 import probatio as vol
 from homeassistant.helpers.llm import ToolAnnotations
 
+from .browser_bridge import ChromeTransport, ChromeUnavailableError
 from .checkout_guard import CheckoutGuard
 from .client import PyaterochkaClient
 from .config import Config, Location, SavedAddress
@@ -158,11 +159,12 @@ def tool(annotations: ToolAnnotations):
 class Shopping:
     """Shopping state owned by one configured X5 ID account."""
 
-    def __init__(self, config: Config, session, store, http_client) -> None:
+    def __init__(self, config: Config, session, store, http_client, chrome: ChromeTransport) -> None:
         self.config = config
         self.session = session
         self.store = store
         self.http_client = http_client
+        self.chrome = chrome
         self.checkout_guard = CheckoutGuard()
         self.write_lock = asyncio.Lock()
         self.delivery_setup = "pending"
@@ -199,6 +201,9 @@ class Shopping:
             except DeliverySetupError as error:
                 self.delivery_setup = error.reason
                 self.delivery_error = str(error)
+            except ChromeUnavailableError as error:
+                self.delivery_setup = "chrome_unavailable"
+                self.delivery_error = str(error)
             except (PyaterochkaError, ValueError) as error:
                 self.delivery_setup = "api_error"
                 self.delivery_error = str(error)
@@ -226,6 +231,8 @@ class Shopping:
 
             if selected is not None:
                 return await client.resolve_account_address(selected)
+        except ChromeUnavailableError:
+            raise
         except PyaterochkaError as error:
             account_error = error
 
@@ -255,14 +262,26 @@ class Shopping:
         """Show local setup state. Read-only; call this before shopping."""
         config = self.config
         session_ready = self.session.signed_in
-        cart_ready = bool(config.store_id and config.location.is_set() and session_ready)
+        chrome_ready = self.chrome.tab_ready
+        catalog_ready = bool(config.store_id and session_ready and chrome_ready)
+        cart_ready = catalog_ready and config.location.is_set()
         delivery_setup = self.delivery_setup
         if cart_ready and not config.delivery_from_account and not self.delivery_error:
             delivery_setup = "ready"
+        if not session_ready:
+            next_step = "Complete X5 ID phone/SMS login in the Pyaterochka integration in Home Assistant."
+        elif not chrome_ready:
+            next_step = "Open 5ka.ru in the Pyaterochka MCP add-on on Home Assistant."
+        elif not cart_ready:
+            next_step = "Check delivery setup in the Pyaterochka integration in Home Assistant."
+        else:
+            next_step = None
         return _ok(
             store_id=config.store_id,
             mode=config.mode,
-            api_transport="http",
+            api_transport="chrome",
+            chrome_connected=self.chrome.socket is not None,
+            chrome_tab_ready=chrome_ready,
             location=({"configured": True} if config.location.is_set() else None),
             x5id_authenticated=session_ready,
             account_registration_state=(
@@ -277,22 +296,14 @@ class Shopping:
             ),
             known_cart_routes=True,
             known_checkout_routes=True,
-            catalog_ready=bool(config.store_id and session_ready),
+            catalog_ready=catalog_ready,
             cart_ready=cart_ready,
             delivery_setup=delivery_setup,
             delivery_error=self.delivery_error,
             order_submit_configured=True,
             order_submit_enabled=True,
             preferred_payment_method_id=(config.checkout.preferred_payment_method_id),
-            next_step=(
-                None
-                if cart_ready
-                else (
-                    "Complete X5 ID phone/SMS login in the Pyaterochka integration in Home Assistant."
-                    if not session_ready
-                    else "Check delivery setup in the Pyaterochka integration in Home Assistant."
-                )
-            ),
+            next_step=next_step,
         )
 
 

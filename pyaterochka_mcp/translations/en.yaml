@@ -1,0 +1,7 @@
+configuration:
+  home_assistant_url:
+    name: Home Assistant URL
+    description: Core address used by the native Pyaterochka integration bridge.
+  home_assistant_bridge_key:
+    name: Pyaterochka integration connection code
+    description: Copy the code from the native Pyaterochka integration options when using its tools.

@@ -25,6 +25,7 @@ from .errors import (
 )
 from .security import (
     MAX_ITEM_QUANTITY,
+    MAX_JSON_BYTES,
     allowed_5ka_url,
     redact,
     sanitize_external_text,
@@ -38,7 +39,6 @@ DEFAULT_HEADERS = {
     "Accept": "application/json, text/plain, */*",
 }
 
-MAX_JSON_BYTES = 2_000_000
 _CART_WRITE_LOCK = asyncio.Lock()
 ADDRESS_DETAIL_KEYS = {
     "house",

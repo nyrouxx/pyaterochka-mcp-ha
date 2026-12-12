@@ -138,21 +138,33 @@ class PyaterochkaConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
 
 
 class DeliveryOptionsFlow(config_entries.OptionsFlow):
-    """Run delivery synchronization again on demand."""
+    """Pair Chrome and refresh the delivery setup."""
 
     async def async_step_init(self, user_input=None):
         entry: config_entries.ConfigEntry[Shopping] = self.config_entry
         if entry.state is not config_entries.ConfigEntryState.LOADED:
             return self.async_abort(reason="not_loaded")
         shopping = entry.runtime_data
-        if user_input is None:
-            return self.async_show_form(step_id="init")
+        errors = {}
+        if user_input is not None:
+            if user_input["rotate_chrome_key"]:
+                await shopping.chrome.rotate_key()
+            elif not shopping.chrome.tab_ready:
+                errors["base"] = (
+                    "chrome_tab_required" if shopping.chrome.socket is not None else "chrome_required"
+                )
+            else:
+                await shopping.async_initialize_delivery(refresh=True)
+                if shopping.delivery_setup == "ready":
+                    return self.async_create_entry(title="", data=dict(entry.options))
+                errors["base"] = shopping.delivery_setup
 
-        await shopping.async_initialize_delivery(refresh=True)
-        if shopping.delivery_setup == "ready":
-            return self.async_create_entry(title="", data=dict(entry.options))
         return self.async_show_form(
             step_id="init",
-            errors={"base": shopping.delivery_setup},
-            description_placeholders={"detail": shopping.delivery_error or ""},
+            data_schema=vol.Schema({vol.Required("rotate_chrome_key", default=False): bool}),
+            errors=errors,
+            description_placeholders={
+                "chrome_key": shopping.chrome.key,
+                "detail": shopping.delivery_error or "",
+            },
         )

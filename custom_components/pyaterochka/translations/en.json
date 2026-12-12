@@ -38,12 +38,16 @@
   "options": {
     "step": {
       "init": {
-        "title": "Refresh delivery address and store",
-        "description": "Submit to reload the delivery address and store from your Pyaterochka account."
+        "title": "Connect Chromium on Home Assistant",
+        "description": "Enter the code `{chrome_key}` in the `home_assistant_bridge_key` option of the **Pyaterochka MCP** add-on. Start the add-on, open its web panel, and sign in to the same X5 ID account on 5ka.ru. Submit to reload your delivery address and store.",
+        "data": {"rotate_chrome_key": "Generate a new code and disconnect the add-on"}
       }
     },
     "error": {
       "api_error": "Could not load delivery settings from Pyaterochka ({detail}).",
+      "chrome_required": "Run the Pyaterochka MCP add-on with the code above.",
+      "chrome_tab_required": "Open 5ka.ru in Chromium through the add-on panel.",
+      "chrome_unavailable": "Could not use the Chrome connection ({detail}).",
       "choose_address": "The account has multiple addresses. Select one in Pyaterochka, then refresh the delivery settings.",
       "no_saved_address": "There are no saved delivery addresses in the Pyaterochka account.",
       "no_store": "Pyaterochka found no delivery store for this address.",

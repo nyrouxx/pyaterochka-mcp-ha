@@ -1,0 +1,25 @@
+name: MCP Пятёрочки
+version: 0.4.0
+slug: pyaterochka_mcp
+description: Chromium на Home Assistant и инструменты MCP для Пятёрочки
+url: https://github.com/nyrouxx/pyaterochka-mcp-ha
+arch:
+  - amd64
+  - aarch64
+startup: services
+boot: auto
+init: false
+ingress: true
+ingress_port: 8099
+hassio_api: true
+panel_icon: mdi:cart
+panel_title: MCP Пятёрочки
+discovery:
+  - mcp
+map:
+  - addon_config:rw
+options:
+  home_assistant_url: "http://homeassistant:8123"
+schema:
+  home_assistant_url: url
+  home_assistant_bridge_key: password?
