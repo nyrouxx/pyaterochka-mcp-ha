@@ -1,4 +1,7 @@
 configuration:
+  browser_engine:
+    name: Browser
+    description: Firefox or Chromium. Each browser saves its own profile and X5 ID sign-in.
   home_assistant_url:
     name: Home Assistant URL
     description: Core address used by the native Pyaterochka integration bridge.

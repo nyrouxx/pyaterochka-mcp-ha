@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, interactive-widget=resizes-content">
-  <title>Chromium в Home Assistant</title>
+  <title>Браузер в Home Assistant</title>
   <style>
     body { margin: 0; height: 100dvh; display: flex; flex-direction: column; font: 16px system-ui, sans-serif; background: #18211c; color: white; }
     header { padding: .5rem; background: #23332a; }
@@ -21,7 +21,7 @@
 </head>
 <body>
   <header>
-    <p id="status" role="status">Подключение к Chromium…</p>
+    <p id="status" role="status">Подключение к браузеру…</p>
     <div class="controls">
       <a href="./">Панель</a>
       <button id="keyboard" type="button" aria-controls="text-entry" aria-expanded="false" disabled>Клавиатура</button>
@@ -30,7 +30,7 @@
       <button type="button" data-key="Enter" disabled>Enter</button>
     </div>
     <form id="text-entry" hidden>
-      <input id="remote-text" type="text" placeholder="Текст для поля в Chromium" aria-label="Текст для поля в Chromium"
+      <input id="remote-text" type="text" placeholder="Текст для поля в браузере" aria-label="Текст для поля в браузере"
              autocomplete="off" autocapitalize="off" spellcheck="false" maxlength="512">
       <button type="submit">Ввести</button>
     </form>
@@ -84,7 +84,7 @@
         browser.scaleViewport = true;
         browser.addEventListener("connect", () => {
             remote = browser;
-            status.textContent = "На телефоне коснись поля в Chromium и нажми «Клавиатура».";
+            status.textContent = "На телефоне коснись поля в браузере и нажми «Клавиатура».";
             keyboard.disabled = false;
             for (const button of keyButtons) button.disabled = false;
         });
@@ -93,7 +93,7 @@
             showTextEntry(false);
             keyboard.disabled = true;
             for (const button of keyButtons) button.disabled = true;
-            status.textContent = "Ожидаю запуска Chromium…";
+            status.textContent = "Ожидаю запуска браузера…";
             setTimeout(connect, 3000);
         });
     }

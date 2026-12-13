@@ -185,6 +185,9 @@ def pyaterochka_status() -> dict[str, Any]:
     """Show local setup state. Read-only; call this before shopping."""
     config = load_config()
     browser_status = _browser_status() if _browser_status is not None else {}
+    api_transport = "http"
+    if _browser_transport is not None:
+        api_transport = "firefox" if browser_status.get("browser_engine") == "firefox" else "chrome"
     session_ready = (
         bool(browser_status.get("browser_signed_in"))
         if _browser_transport is not None
@@ -199,7 +202,7 @@ def pyaterochka_status() -> dict[str, Any]:
     return _ok(
         store_id=config.store_id,
         mode=config.mode,
-        api_transport="chrome" if _browser_transport is not None else "http",
+        api_transport=api_transport,
         **browser_status,
         location=({"configured": True} if config.location.is_set() else None),
         x5id_authenticated=session_ready,

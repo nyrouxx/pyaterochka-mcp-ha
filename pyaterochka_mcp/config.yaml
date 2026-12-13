@@ -1,7 +1,7 @@
 name: MCP Пятёрочки
-version: 0.4.2
+version: 0.5.0
 slug: pyaterochka_mcp
-description: Chromium на Home Assistant и инструменты MCP для Пятёрочки
+description: Firefox или Chromium на Home Assistant и инструменты MCP для Пятёрочки
 url: https://github.com/nyrouxx/pyaterochka-mcp-ha
 arch:
   - amd64
@@ -19,7 +19,9 @@ discovery:
 map:
   - addon_config:rw
 options:
+  browser_engine: chromium
   home_assistant_url: "http://homeassistant:8123"
 schema:
+  browser_engine: list(chromium|firefox)
   home_assistant_url: url
   home_assistant_bridge_key: password?

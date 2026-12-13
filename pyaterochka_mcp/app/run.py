@@ -18,7 +18,9 @@ from starlette.routing import Mount, Route, WebSocketRoute
 from starlette.staticfiles import StaticFiles
 from starlette.websockets import WebSocket, WebSocketDisconnect, WebSocketState
 
-from chrome import Chrome, ChromeError, ChromeTransport, VNC_PORT, forward_to_core
+from browser import BrowserError, BrowserTransport, VNC_PORT, forward_to_core
+from chrome import Chrome
+from firefox import Firefox
 from hass_mcp import HA_PATH, build_ha_mcp
 from pyaterochka_mcp import server
 
@@ -27,7 +29,20 @@ MCP_HOST = os.environ.get("PYATEROCHKA_MCP_HOST", "127.0.0.1")
 MCP_TOKEN_PATH = Path("/data/mcp_token")
 LOGGER = logging.getLogger("pyaterochka_mcp_ha")
 INGRESS_ADDRESS = "172.30.32.2"
-BROWSER = Chrome()
+
+
+def load_options() -> dict:
+    try:
+        return json.loads(Path("/data/options.json").read_text())
+    except FileNotFoundError:
+        return {}
+    except ValueError:
+        LOGGER.warning("Проверь настройки аддона.")
+        return {}
+
+
+OPTIONS = load_options()
+BROWSER = Firefox() if OPTIONS.get("browser_engine") == "firefox" else Chrome()
 
 
 def load_mcp_token() -> str:
@@ -44,16 +59,16 @@ def load_mcp_token() -> str:
 
 @server.mcp.tool(annotations=server.LOCAL_READ_ONLY)
 async def pyaterochka_browser_status() -> dict:
-    """Check the Chromium process and the 5ka.ru tab on Home Assistant."""
+    """Check the selected browser and its 5ka.ru tab on Home Assistant."""
     return {"ok": True, **BROWSER.status()}
 
 
 @server.mcp.tool(annotations=server.IDEMPOTENT_WRITE)
 async def pyaterochka_open_browser() -> dict:
-    """Open or focus the fixed 5ka.ru page in the Chromium add-on."""
+    """Open or focus the fixed 5ka.ru page in the add-on browser."""
     try:
         return {"ok": True, **await BROWSER.open_tab()}
-    except ChromeError as exc:
+    except BrowserError as exc:
         return {"ok": False, "error": str(exc)}
 
 
@@ -62,7 +77,7 @@ async def panel(_: Request):
 
 
 async def health(_: Request):
-    with suppress(ChromeError):
+    with suppress(BrowserError):
         await BROWSER.refresh_session()
     return JSONResponse({"ok": True, **BROWSER.status()}, headers={"Cache-Control": "no-store"})
 
@@ -135,19 +150,16 @@ async def announce_ha_mcp(token: str) -> None:
 
 def native_bridge_options() -> tuple[str, str] | None:
     try:
-        options = json.loads(Path("/data/options.json").read_text())
-        key = options.get("home_assistant_bridge_key")
+        key = OPTIONS.get("home_assistant_bridge_key")
         if not key:
             return None
-        url = urlsplit(options["home_assistant_url"])
+        url = urlsplit(OPTIONS["home_assistant_url"])
         if url.scheme not in {"http", "https"} or not url.hostname or url.username or url.password:
             raise ValueError
         if url.scheme == "http" and url.hostname != "homeassistant":
             raise ValueError
         scheme = "wss" if url.scheme == "https" else "ws"
         return urlunsplit((scheme, url.netloc, "/api/pyaterochka/chrome", "", "")), key
-    except FileNotFoundError:
-        return None
     except (ValueError, KeyError, TypeError):
         LOGGER.warning("Проверь адрес Home Assistant в настройках аддона.")
         return None
@@ -157,7 +169,7 @@ def native_bridge_options() -> tuple[str, str] | None:
 async def lifespan(application: Starlette):
     logging.getLogger("httpx").setLevel(logging.WARNING)
     logging.getLogger("httpcore").setLevel(logging.WARNING)
-    server.set_browser_transport(lambda: ChromeTransport(BROWSER), BROWSER.status)
+    server.set_browser_transport(lambda: BrowserTransport(BROWSER), BROWSER.status)
     application.state.mcp_token = load_mcp_token()
     try:
         async with ha_app.router.lifespan_context(ha_app), asyncio.TaskGroup() as work:

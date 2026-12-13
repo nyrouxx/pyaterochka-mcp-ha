@@ -1,4 +1,7 @@
 configuration:
+  browser_engine:
+    name: Браузер
+    description: Firefox или Chromium. Каждый браузер сохраняет свой профиль и вход в X5 ID.
   home_assistant_url:
     name: Адрес Home Assistant
     description: Адрес Core для подключения интеграции «Пятёрочка» к браузеру.

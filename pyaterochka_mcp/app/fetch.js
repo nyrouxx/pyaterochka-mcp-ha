@@ -35,13 +35,18 @@ async ({url, method, headers, body, limit}) => {
                     await reader.cancel();
                     return {error: "too_large"};
                 }
-                for (let offset = 0; offset < value.length; offset += 16_384) {
-                    parts.push(String.fromCharCode(...value.subarray(offset, offset + 16_384)));
-                }
+                parts.push(value);
             }
         }
         const contentType = response.headers.get("content-type");
-        return {status, headers: contentType ? {"content-type": contentType} : {}, body: btoa(parts.join(""))};
+        // Encode the stream without indexing typed arrays from the page's realm.
+        const encoded = await new Promise((resolve, reject) => {
+            const file = new FileReader();
+            file.onload = () => resolve(file.result.split(",", 2)[1]);
+            file.onerror = () => reject(file.error);
+            file.readAsDataURL(new Blob(parts));
+        });
+        return {status, headers: contentType ? {"content-type": contentType} : {}, body: encoded};
     } catch {
         return {error: "fetch"};
     }

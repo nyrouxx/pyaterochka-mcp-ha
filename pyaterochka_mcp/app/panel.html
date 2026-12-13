@@ -22,7 +22,7 @@
     <h1>MCP Пятёрочки</h1>
     <section>
       <h2>Вход в Пятёрочку</h2>
-      <p>Открой Chromium и войди в X5 ID на 5ka.ru. Аддон использует эту сессию для каталога и корзины.</p>
+      <p>Открой браузер и войди в X5 ID на 5ka.ru. Аддон использует эту сессию для каталога и корзины.</p>
       <a href="./browser">Открыть окно браузера</a>
       <button id="refresh" type="button">Обновить статус</button>
       <p id="status" role="status">Проверяю состояние браузера…</p>
@@ -43,14 +43,15 @@
             const response = await fetch(base + '/healthz');
             if (!response.ok) throw new Error('HTTP ' + response.status);
             const browser = await response.json();
+            const name = browser.browser_engine === 'firefox' ? 'Firefox' : 'Chromium';
             if (!browser.browser_running) {
-                statusMessage.textContent = 'Chromium пока недоступен.';
+                statusMessage.textContent = `${name} пока недоступен.`;
             } else if (!browser.browser_tab_ready) {
-                statusMessage.textContent = 'Открой 5ka.ru в Chromium.';
+                statusMessage.textContent = `Открой 5ka.ru в ${name}.`;
             } else if (browser.browser_signed_in === true) {
                 statusMessage.textContent = 'Вход в X5 ID подтверждён.';
             } else if (browser.browser_signed_in === false) {
-                statusMessage.textContent = 'Войди в X5 ID на 5ka.ru в Chromium.';
+                statusMessage.textContent = `Войди в X5 ID на 5ka.ru в ${name}.`;
             } else {
                 statusMessage.textContent = 'Вкладка открыта. Состояние входа пока недоступно.';
             }
