@@ -1,7 +1,10 @@
 configuration:
-  browser_engine:
-    name: Браузер
-    description: Firefox или Chromium. Каждый браузер сохраняет свой профиль и вход в X5 ID.
+  chromium_host:
+    name: Адрес Chromium
+    description: Имя или IP-адрес отдельного приложения Chromium. Для Chromium от Mincka укажи 49e24ccc-chromium.
+  chromium_port:
+    name: Порт отладки Chromium
+    description: Значение CHROMIUM_REMOTE_DEBUGGING_PORT в конфигурации Chromium.
   home_assistant_url:
     name: Адрес Home Assistant
     description: Адрес Core для подключения интеграции «Пятёрочка» к браузеру.

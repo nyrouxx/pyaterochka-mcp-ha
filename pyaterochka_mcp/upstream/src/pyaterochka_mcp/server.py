@@ -184,56 +184,48 @@ def set_browser_transport(transport, status) -> None:
 def pyaterochka_status() -> dict[str, Any]:
     """Show local setup state. Read-only; call this before shopping."""
     config = load_config()
-    browser_status = _browser_status() if _browser_status is not None else {}
-    api_transport = "http"
-    if _browser_transport is not None:
-        api_transport = "firefox" if browser_status.get("browser_engine") == "firefox" else "chrome"
-    session_ready = (
-        bool(browser_status.get("browser_signed_in"))
-        if _browser_transport is not None
-        else config.has_x5id_session()
-    )
-    browser_ready = browser_status.get("browser_tab_ready", True)
-    sign_in = (
-        "Sign in to X5 ID on 5ka.ru in the add-on browser."
-        if _browser_transport is not None
-        else "Complete X5 ID phone/SMS login to establish an account session."
-    )
-    return _ok(
+    setup = dict(
         store_id=config.store_id,
         mode=config.mode,
-        api_transport=api_transport,
-        **browser_status,
         location=({"configured": True} if config.location.is_set() else None),
+        known_cart_routes=True,
+        known_checkout_routes=True,
+        order_submit_configured=True,
+        order_submit_enabled=True,
+        preferred_payment_method_id=config.checkout.preferred_payment_method_id,
+    )
+    select_store = "Select the delivery address and store with the address/store tools."
+    if _browser_status is not None:
+        browser_status = _browser_status()
+        tab_ready = browser_status["browser_tab_ready"]
+        if not browser_status["browser_running"]:
+            next_step = "Check the Chromium host and debugging port in the add-on configuration."
+        elif not tab_ready:
+            next_step = "Open 5ka.ru with pyaterochka_open_browser."
+        else:
+            next_step = None if config.store_id else select_store
+        return _ok(
+            **setup,
+            **browser_status,
+            api_transport="chrome",
+            catalog_ready=bool(config.store_id and tab_ready),
+            cart_ready=bool(config.store_id and config.location.is_set() and tab_ready),
+            next_step=next_step,
+        )
+
+    session_ready = config.has_x5id_session()
+    sign_in = "Complete X5 ID phone/SMS login to establish an account session."
+    return _ok(
+        **setup,
+        api_transport="http",
         x5id_authenticated=session_ready,
         account_registration_state=(
             "session_captured" if session_ready else "sign_in_or_registration_required"
         ),
-        authentication_onboarding=(
-            None
-            if session_ready
-            else {
-                "steps": [sign_in],
-            }
-        ),
-        known_cart_routes=True,
-        known_checkout_routes=True,
-        catalog_ready=bool(config.store_id and session_ready and browser_ready),
-        cart_ready=bool(config.store_id and config.location.is_set() and session_ready and browser_ready),
-        order_submit_configured=True,
-        order_submit_enabled=True,
-        preferred_payment_method_id=(config.checkout.preferred_payment_method_id),
-        next_step=(
-            "Open 5ka.ru with pyaterochka_open_browser."
-            if not browser_ready
-            else None
-            if session_ready and config.store_id
-            else (
-                sign_in
-                if not session_ready
-                else "Select the delivery address and store with the address/store tools."
-            )
-        ),
+        authentication_onboarding=None if session_ready else {"steps": [sign_in]},
+        catalog_ready=bool(config.store_id and session_ready),
+        cart_ready=bool(config.store_id and config.location.is_set() and session_ready),
+        next_step=(None if config.store_id else select_store) if session_ready else sign_in,
     )
 
 
@@ -864,7 +856,7 @@ async def confirm_order(
 
 @mcp.tool(annotations=READ_ONLY)
 async def active_orders() -> dict[str, Any]:
-    """List the current active order. Read-only; requires a captured session."""
+    """List the current active order. Read-only."""
     config = load_config()
     try:
         orders = await _with_client(config, lambda client: client.active_orders())

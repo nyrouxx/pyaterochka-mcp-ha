@@ -14,13 +14,9 @@ import uvicorn
 from starlette.applications import Starlette
 from starlette.requests import Request
 from starlette.responses import FileResponse, JSONResponse
-from starlette.routing import Mount, Route, WebSocketRoute
-from starlette.staticfiles import StaticFiles
-from starlette.websockets import WebSocket, WebSocketDisconnect, WebSocketState
+from starlette.routing import Route
 
-from browser import BrowserError, BrowserTransport, VNC_PORT, forward_to_core
-from chrome import Chrome
-from firefox import Firefox
+from browser import BrowserError, BrowserTransport, Chromium, forward_to_core
 from hass_mcp import HA_PATH, build_ha_mcp
 from pyaterochka_mcp import server
 
@@ -42,7 +38,10 @@ def load_options() -> dict:
 
 
 OPTIONS = load_options()
-BROWSER = Firefox() if OPTIONS.get("browser_engine") == "firefox" else Chrome()
+BROWSER = Chromium(
+    OPTIONS.get("chromium_host", "49e24ccc-chromium"),
+    OPTIONS.get("chromium_port", 9222),
+)
 
 
 def load_mcp_token() -> str:
@@ -59,13 +58,13 @@ def load_mcp_token() -> str:
 
 @server.mcp.tool(annotations=server.LOCAL_READ_ONLY)
 async def pyaterochka_browser_status() -> dict:
-    """Check the selected browser and its 5ka.ru tab on Home Assistant."""
-    return {"ok": True, **BROWSER.status()}
+    """Check the connection to Chromium and its 5ka.ru tab."""
+    return {"ok": True, **await BROWSER.check()}
 
 
 @server.mcp.tool(annotations=server.IDEMPOTENT_WRITE)
 async def pyaterochka_open_browser() -> dict:
-    """Open or focus the fixed 5ka.ru page in the add-on browser."""
+    """Open or focus the fixed 5ka.ru page in the separate Chromium app."""
     try:
         return {"ok": True, **await BROWSER.open_tab()}
     except BrowserError as exc:
@@ -77,49 +76,7 @@ async def panel(_: Request):
 
 
 async def health(_: Request):
-    with suppress(BrowserError):
-        await BROWSER.refresh_session()
-    return JSONResponse({"ok": True, **BROWSER.status()}, headers={"Cache-Control": "no-store"})
-
-
-async def browser_panel(_: Request):
-    return FileResponse(Path(__file__).with_name("browser.html"), headers={"Cache-Control": "no-store"})
-
-
-async def display(websocket: WebSocket):
-    try:
-        reader, writer = await asyncio.open_connection("127.0.0.1", VNC_PORT)
-    except OSError:
-        await websocket.close(code=1013)
-        return
-    try:
-        protocols = websocket.scope["subprotocols"]
-        await websocket.accept(subprotocol="binary" if "binary" in protocols else None)
-
-        async def send_display():
-            while data := await reader.read(65_536):
-                await websocket.send_bytes(data)
-
-        async def receive_input():
-            async for data in websocket.iter_bytes():
-                writer.write(data)
-                await writer.drain()
-
-        tasks = [asyncio.create_task(fn()) for fn in (send_display, receive_input)]
-        try:
-            await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
-        finally:
-            for task in tasks:
-                task.cancel()
-            await asyncio.gather(*tasks, return_exceptions=True)
-            if websocket.client_state is not WebSocketState.DISCONNECTED:
-                await websocket.close(code=1012)
-    except WebSocketDisconnect:
-        pass
-    finally:
-        writer.close()
-        with suppress(OSError):
-            await writer.wait_closed()
+    return JSONResponse({"ok": True, **await BROWSER.check()}, headers={"Cache-Control": "no-store"})
 
 
 async def announce_ha_mcp(token: str) -> None:
@@ -219,9 +176,6 @@ app = Starlette(routes=[
     *ha_app.routes,
     Route("/", panel),
     Route("/healthz", health),
-    Route("/browser", browser_panel),
-    WebSocketRoute("/display", display),
-    Mount("/novnc", app=StaticFiles(directory="/usr/share/novnc", check_dir=False)),
 ], lifespan=lifespan)
 app.add_middleware(RequireIngress)
 

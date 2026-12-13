@@ -1,7 +1,10 @@
 configuration:
-  browser_engine:
-    name: Browser
-    description: Firefox or Chromium. Each browser saves its own profile and X5 ID sign-in.
+  chromium_host:
+    name: Chromium host
+    description: Hostname or IP address of the separate Chromium app. For Mincka's Chromium, use 49e24ccc-chromium.
+  chromium_port:
+    name: Chromium debugging port
+    description: Set this to CHROMIUM_REMOTE_DEBUGGING_PORT in the Chromium app configuration.
   home_assistant_url:
     name: Home Assistant URL
     description: Core address used by the native Pyaterochka integration bridge.

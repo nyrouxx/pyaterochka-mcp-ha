@@ -11,9 +11,7 @@
     h1 { font-size: clamp(28px, 5vw, 38px); margin: 8px 0; }
     h2 { font-size: 21px; margin: 0 0 6px; }
     p { margin: 8px 0 16px; }
-    a, button { display: inline-block; border: 0; border-radius: 9px; padding: 10px 14px; font: inherit; font-weight: 650; }
-    a { background: #176b45; color: white; text-decoration: none; }
-    button { background: #edf3ee; color: #164d32; cursor: pointer; }
+    button { border: 0; border-radius: 9px; padding: 10px 14px; background: #edf3ee; color: #164d32; font: inherit; font-weight: 650; cursor: pointer; }
     #status { background: #edf3ee; border-radius: 9px; padding: 12px; margin: 14px 0 0; }
   </style>
 </head>
@@ -21,9 +19,7 @@
   <main>
     <h1>MCP Пятёрочки</h1>
     <section>
-      <h2>Вход в Пятёрочку</h2>
-      <p>Открой браузер и войди в X5 ID на 5ka.ru. Аддон использует эту сессию для каталога и корзины.</p>
-      <a href="./browser">Открыть окно браузера</a>
+      <h2>Chromium</h2>
       <button id="refresh" type="button">Обновить статус</button>
       <p id="status" role="status">Проверяю состояние браузера…</p>
     </section>
@@ -43,17 +39,12 @@
             const response = await fetch(base + '/healthz');
             if (!response.ok) throw new Error('HTTP ' + response.status);
             const browser = await response.json();
-            const name = browser.browser_engine === 'firefox' ? 'Firefox' : 'Chromium';
             if (!browser.browser_running) {
-                statusMessage.textContent = `${name} пока недоступен.`;
+                statusMessage.textContent = 'Chromium недоступен. Проверь адрес и порт отладки в конфигурации аддона.';
             } else if (!browser.browser_tab_ready) {
-                statusMessage.textContent = `Открой 5ka.ru в ${name}.`;
-            } else if (browser.browser_signed_in === true) {
-                statusMessage.textContent = 'Вход в X5 ID подтверждён.';
-            } else if (browser.browser_signed_in === false) {
-                statusMessage.textContent = `Войди в X5 ID на 5ka.ru в ${name}.`;
+                statusMessage.textContent = 'Chromium подключён. Открой 5ka.ru в приложении Chromium.';
             } else {
-                statusMessage.textContent = 'Вкладка открыта. Состояние входа пока недоступно.';
+                statusMessage.textContent = 'Chromium подключён. Вкладка 5ka.ru готова к запросам.';
             }
         } catch (error) {
             statusMessage.textContent = 'Не удалось прочитать состояние браузера. Обнови статус.';

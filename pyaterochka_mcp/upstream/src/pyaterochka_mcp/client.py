@@ -858,13 +858,11 @@ class PyaterochkaClient:
 
             if response_status in (401, 403):
                 raise PyaterochkaAuthError(
-                    f"Pyaterochka rejected {name} with HTTP {response_status}. "
-                    "Check the X5 ID session on 5ka.ru."
+                    f"Pyaterochka rejected {name} with HTTP {response_status}."
                 )
             if 300 <= response_status < 400:
                 raise PyaterochkaApiError(
-                    f"Pyaterochka unexpectedly redirected {name}; the redirect "
-                    "was not followed to protect the captured session.",
+                    f"Pyaterochka returned an unexpected redirect for {name}.",
                     status=response_status,
                 )
             if response_status >= 500 and attempt + 1 < attempts:

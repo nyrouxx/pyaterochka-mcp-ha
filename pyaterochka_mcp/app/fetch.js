@@ -1,23 +1,6 @@
 async ({url, method, headers, body, limit}) => {
     if (location.origin !== "https://5ka.ru") return {error: "no_tab"};
     try {
-        if (!url || new URL(url).origin === "https://5d.5ka.ru") {
-            // Use the same session endpoint and token header as the 5ka.ru web app.
-            globalThis.pyaterochkaSession ??= fetch("/api/authV2/session/", {
-                credentials: "same-origin", redirect: "error", cache: "no-store",
-                signal: AbortSignal.timeout(5_000),
-            }).then(response => {
-                if (!response.ok) throw new Error("Session unavailable");
-                return response.json();
-            }).finally(() => {
-                delete globalThis.pyaterochkaSession;
-            });
-            const token = (await globalThis.pyaterochkaSession)?.user?.token;
-            const signedIn = typeof token === "string" && token.length > 0;
-            if (!url) return {signed_in: signedIn};
-            if (!signedIn) return {status: 401, headers: {}, body: ""};
-            headers["x-authorization"] = token;
-        }
         const response = await fetch(url, {
             method, headers, body, credentials: "include", mode: "cors", redirect: "manual",
             cache: "no-store", signal: AbortSignal.timeout(14_000),
